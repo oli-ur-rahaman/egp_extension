@@ -136,6 +136,18 @@ What we've learned about e-GP that should shape the build, in one place. Each en
 | 35 | Closing a detail tab doesn't disturb the list's page | ✅ Flow 2 | No need to re-apply filters after a detail |
 | 36 | About 20 quick requests at a time drew no throttling or errors | ✅ small sample | Not evidence for a long run. Keep the pacing |
 
+## Lookup by ID (M15 study, 2026-12-04, self-runs 23–26)
+
+| # | Insight | Status | What the build must do |
+|---|---|---|---|
+| 96 | **A search with only the ID filled in works on every flow** (logged in): Flow 2 by Tender ID found 6 of 6, whatever their status (Live, Contract Awarded, Re-Tendered), because a fresh form sends View All. Flow 3 by App ID with Financial Year blank lists every package. Flows 4 and 5 by Tender ID found the contract and the record where one exists, and answered "no records" otherwise | ✅ 6 tenders, 3 APPs | Each stage is one search built from the profile's blanks plus the ID |
+| 97 | **The notice links to the APP:** it carries App ID (6 of 6 equal to the APP's) and a Package value that begins with the Package No. Matching that against Flow 3's rows gave exactly one package in 6 of 6 | ✅ | Match by Package No., never by position (M15-AT4) |
+| 98 | **A large APP runs to several pages:** 154 packages in 2 pages of 100. The package may sit on any page | ✅ | Read every page of the APP before matching |
+| 99 | **The tender's title equals the APP package's description, word for word** (3 of 3) | ✅ 3 APPs | Mode B matches on it, then confirms on the notice |
+| 100 | **From an APP package to its tender, only the owner's route (D61) works:** Flow 2 with the package's office and publishing date ±120 days around its expected advertisement date found exactly one same-title row, the right tender, in 3 of 3 (26–117 rows, 1–2 pages). Flow 4 Keyword by Package No. found 0 of 3; Flow 2 Reference No. 1 of 3; the header quick search's request 0 of 3, even by the exact title | ✅ 3 APPs | Mode B uses route d (D83). One office search serves all of an APP's packages in that office and window |
+| 101 | **A re-tendered tender's notice shows no re-tendered ID:** 1117955 is "Re-Tendered" in the list, and its notice has no such field filled | ✅ 1 tender | "Leave out re-tendered" reads the list's status, not a field on the notice |
+| 102 | **Lookup answers are quick:** most searches and pages answered in under 1.5 s; Flow 5 searches 0.2–0.5 s (the owner calls it moderate); one Flow 2 search took 15 s. At PDMS's pace of 3–4 s a request, the pace sets the time | ✅ about 140 requests | About 8 requests and 35 s per tender with all four stages |
+
 ## Recon method
 
 | # | Insight | Status |

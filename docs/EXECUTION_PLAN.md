@@ -671,7 +671,7 @@ Every module below lists purpose, the pages it touches, tasks, Claude's automate
 
 ### M15 — Lookup by ID (D56, D57): planned in detail 2026-12-04, not built
 
-**Status: planned (D82), next to build.** The owner's design is D57 (modes and stages), D59 (Detailed report), D61 (APP-to-tender route, study types), D62 (output), D63 (no 100-ID limit). The owner is the ToR (D81).
+**Status: planned (D82); live study done (T02, T03, 2026-12-04); build L1 next.** The owner's design is D57 (modes and stages), D59 (Detailed report), D61 (APP-to-tender route, study types), D62 (output), D63 (no 100-ID limit). The owner is the ToR (D81).
 
 **Purpose:** the other runs start from filters and find many rows. This starts from IDs the user already holds and follows each one through its life: APP, Tender, Contract, Experience.
 
@@ -694,8 +694,8 @@ Every module below lists purpose, the pages it touches, tasks, Claude's automate
 
 | Stage | Request 1: search with only the ID | Request 2+: detail | Result recorded |
 |---|---|---|---|
-| **Tender** | Flow 2, Tender ID; Status set to All (to check in T02), dates blank | The notice | Found, Not found, Hidden when logged out, Refused |
-| **APP** | Flow 3, App ID from the notice, **Financial Year blank** (the page preselects a year, insight 70) | The package page whose Package No. equals the notice's Package; never by position | Found, Not found, Not reached (no notice) |
+| **Tender** | Flow 2, Tender ID; the form's blanks send View All, so any status is found (insight 96) | The notice | Found, Not found, Hidden when logged out, Refused |
+| **APP** | Flow 3, App ID from the notice, **Financial Year blank** (the page preselects a year, insight 70); **every page** (insight 98) | The package page whose Package No. begins the notice's Package; never by position (insight 97) | Found, Not found, Not reached (no notice) |
 | **Contract** | Flow 4, Tender ID | Each contract page (usually 1) | Found (count), None yet, Refused |
 | **Experience** | Flow 5, Tender ID, Tender Type All | Each record (often none, insight 71) | Found (count), None, Refused |
 
@@ -706,16 +706,16 @@ Every module below lists purpose, the pages it touches, tasks, Claude's automate
 
 #### APP IDs (Mode B): the open route
 
-Flow 3 by App ID (Financial Year blank) lists every package of the APP; each package page is one request. **The gap:** a package page has no Tender ID and no link to its tender. Candidate routes, to be tested in T03 on packages whose tenders we already know, cheapest first:
+Flow 3 by App ID (Financial Year blank) lists every package of the APP; each package page is one request. **The gap:** a package page has no Tender ID and no link to its tender. Routes tested in T03 (2026-12-04, self-runs 23–26) on 3 APPs whose tenders the owner gave. **Route d is chosen (D83).**
 
-| Route | How | Cost per package |
-|---|---|---|
-| a | The header quick search (`#txtKeyword`) by Package No. | 1 search |
-| b | Flow 4's Keyword filter by Package No. (finds awarded work only) | 1 search |
-| c | Flow 2's Reference No. filter, if the notice's reference holds the Package No. | 1 search |
-| d | The owner's route (D61): Flow 2 by Procuring Entity, nature and method, published in a window around the package's expected advertisement date; match the work's name | 1 search + pages |
+| Route | How | Cost per package | Found |
+|---|---|---|---|
+| a | The header quick search (`#txtKeyword`) by Package No., and its own list request by Package No. or by the exact title | 1 search | 0 of 3 |
+| b | Flow 4's Keyword filter by Package No. (finds awarded work only) | 1 search | 0 of 3 |
+| c | Flow 2's Reference No. filter, if the notice's reference holds the Package No. | 1 search | 1 of 3 |
+| **d** | **The owner's route (D61): Flow 2 by the package's office, published within ±120 days of its expected advertisement date; the title must equal the package description (insight 99)** | 1–2 pages, shared by all packages of that office and window | **3 of 3, one same-title row each** |
 
-Whichever route finds the tender, **the notice is then opened and its App ID and Package No. must match the package**, so a similar name can't give a wrong match. A package whose tender isn't found reads "No tender found" and is kept, identified by Package ID (D62). "Leave out cancelled and re-tendered" reads the tender's status and re-tendered ID from the notice, so it applies only to packages whose tender was found.
+Whichever route finds the tender, **the notice is then opened and its App ID and Package No. must match the package**, so a similar name can't give a wrong match. A package whose tender isn't found reads "No tender found" and is kept, identified by Package ID (D62). "Leave out cancelled and re-tendered" reads the tender's status from the Flow 2 row (the notice has no re-tendered ID, insight 101), so it applies only to packages whose tender was found. The office ID comes from the package's Procuring Entity name, through the office list for that department. A package not yet advertised, or advertised far from its planned date, reads "No tender found"; the window can be widened later if that proves common.
 
 #### The panel
 
@@ -752,8 +752,8 @@ Whichever route finds the tender, **the notice is then opened and its App ID and
 | Task | Description | Est. | Status |
 |---|---|---|---|
 | M15-T01 | The owner's answers to the four questions | — | [x] 2026-12-04 (D82) |
-| M15-T02 | On 3 Tender IDs from the owner (one awarded with an experience record, one LTM, one not yet awarded): record the exact request of each stage's ID-only search; confirm Flow 2's Status and Flow 3's Financial Year must be sent as All and blank; time each stage | 1 h | [ ] |
-| M15-T03 | On 2 or 3 APP IDs from the owner, with packages whose tenders are known: try routes a to d above; record hit rate and requests per package. **Chooses Mode B's route** | 2 h | [ ] |
+| M15-T02 | On 3 Tender IDs from the owner: record each stage's ID-only search; confirm Flow 2's Status and Flow 3's Financial Year go as All and blank; time each stage | 1 h | [x] 2026-12-04, runs 23–24: all stages work (insights 96–98, 102). No LTM ID given, so M15-MC3 checks the logged-out LTM case |
+| M15-T03 | On 3 APP IDs from the owner, with known tenders: try routes a to d; record hit rate and requests | 2 h | [x] 2026-12-04, runs 23–26: route d 3 of 3, the rest 0–1 of 3 (insight 100, D83) |
 
 **L1 — Mode A, Tender IDs**
 
@@ -771,8 +771,8 @@ Whichever route finds the tender, **the notice is then opened and its App ID and
 
 | Task | Description | Est. | Status |
 |---|---|---|---|
-| M15-T11 | All packages of each APP, with paging, and each package page | 2 h | [ ] |
-| M15-T12 | Package to tender by T03's route, confirmed on the notice; then Mode A's stages for each tender; leave out cancelled and re-tendered | 4 h | [ ] |
+| M15-T11 | All packages of each APP, every page, and each package page | 2 h | [ ] |
+| M15-T12 | Package to tender by route d (one Flow 2 search per office and window, shared by the APP's packages), title match, confirmed on the notice's App ID and Package No.; then Mode A's stages; leave out cancelled and re-tendered | 4 h | [ ] |
 | M15-T13 | Workbook: one row per package; "No tender found" kept | 2 h | [ ] |
 | M15-T14 | Fake portal for APPs; tests | 2 h | [ ] |
 
@@ -1040,6 +1040,7 @@ Append one line per working block. Demo and feedback dates matter contractually 
 | 2026-11-23 | — | Flow 1 export (M10), D80 | **Owner tested v0.13.0 live: "seems ok".** Asked for the totals split by budget: **v0.13.1** replaces the single `Totals` sheet with `Dev_Total`, `Rev_Total`, `Own_Total`, each right after its budget's row-type sheets (one Total row per report). 387 unit tests; both Flow 1 browser tests pass. | Owner checks again on 0.13.1. Next: plan the future builds (D78). |
 | 2026-11-23 | — | D80, release | **Owner checked v0.13.1: "seems ok".** Release made: `npm run package` → `release/PDMS_v0.13.1.zip` (278 KB, git-ignored, home PC). | Next: plan the future builds with the owner (D78), starting from M15's open gap. |
 | 2026-12-04 | — | D81, D82; M15-T01 | **Owner: "I am the ToR" (D81)**; ToR-deviation warnings stop. **Owner answered M15's four live questions (D82):** ID-only searches work; an LTM notice doesn't open logged out; Flow 5 by Tender ID is moderately slow; logged in, Flows 4 and 5 search outside the department. **M15 planned in detail** (§7 M15): Mode A (Tender IDs) first, Mode B (APP IDs) after a route study, then a Trace each tender tick on Flow 2–5 runs for D59 and the D61 study types. Found in the code: one e-GP tab can already search every flow; the notice's hidden id equals the Tender ID. | Owner: give 3 Tender IDs (awarded with experience, LTM, not yet awarded) for M15-T02, and 2–3 APP IDs for M15-T03. |
+| 2026-12-04 | — | M15-T02, M15-T03; D83 | **M15 live study, logged in, through PDMS's own agent on the owner's tab** (`tools/recon/live-lookup.js`, self-runs 23–26, 144 requests, no block, logged in throughout). **Mode A works end to end:** 6 of 6 tenders found by Tender ID alone, any status; notices read with 0 unknown labels; App ID and Package link to the APP package in 6 of 6 once every page of a 154-package APP is read; contracts and experience found where they exist. **Mode B route: the owner's (D61) found 3 of 3**, one same-title row each; Package No. routes and the quick search found 0–1 of 3. Insights 96–102. | Build L1 Mode A (M15-T04 to T10). |
 
 **Milestone record**
 
@@ -1063,7 +1064,7 @@ Append one line per working block. Demo and feedback dates matter contractually 
 **Next, in the owner's order (2026-11-23):**
 1. **Health check** after 11 days away: `npm run verify`, `npm run e2e`, then one small live search through PDMS on the owner's own tab.
 2. **New work: Flow 1 sheets by row type (D80).** [x] Built in v0.13.0; owner's live check "seems ok". [x] v0.13.1: one Total sheet per budget (`Dev_Total`, `Rev_Total`, `Own_Total`). [x] Owner checked 0.13.1; released as `PDMS_v0.13.1.zip`.
-3. **Plan the future builds with the owner (D78):** [x] M15 Lookup by ID planned in detail (§7 M15, D82), owner's choice to work on next. **Next: M15-T02** (3 Tender IDs from the owner) and **M15-T03** (2–3 APP IDs), then build L1 Mode A. Presets and history come after M15.
+3. **Plan the future builds with the owner (D78):** [x] M15 Lookup by ID planned in detail (§7 M15, D82), owner's choice to work on next. [x] M15-T02, T03 live study done (D83). **Next: build L1 Mode A (M15-T04 to T10).** Presets and history come after M15.
 4. **M11-T02–T04 change report.** Agreed in principle with the owner: report each selector as found or missing. The profile has one selector per item and no backups, so "degraded" doesn't arise yet. Copy the page fingerprints from `tests/fixtures/manifest.json` into `profiles/`, so the installed PDMS has a "before" to compare with. A changed fingerprint means "look closer"; a missing selector means stop.
 5. **M11-T09, T05, T06 hidden Dev screen.** The owner runs the hash tool and gives only the hash (Q7).
 6. **M11-T07** repairs with one-click undo, and their audit log (M12-T04).
