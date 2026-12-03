@@ -10,7 +10,7 @@ PDMS eGP Extractor: a private Chrome MV3 extension that collects report data fro
 3. `docs/TIME_ESTIMATE.md` for the time estimate and sprints (D27); `docs/samples/` for the agreed output format (D24–D26; regenerate with `tools/make-output-demo.py`).
 4. `docs/EGP_LIMITATIONS.md`: the portal's own faults, for re-audit on request. Add new ones as they are found. When one is fixed, propose its improvement to the owner.
 4. `docs/INSIGHTS.md` for what we have learned about e-GP that shapes the build. **Add to it as soon as something is learned**; the owner asked for this.
-5. When documents conflict: ToR > Proposal (`project_scope/*.docx`) > PROJECT_PLAN > EXECUTION_PLAN.
+5. When documents conflict: the owner's word > PROJECT_PLAN > EXECUTION_PLAN. The ToR and Proposal (`project_scope/*.docx`) no longer bind the work (D81).
 
 ## Two PCs
 
@@ -32,9 +32,9 @@ Update `docs/EXECUTION_PLAN.md` in the same turn: tick task status markers (`[ ]
 
 ## Working with the owner
 
-- **The owner holds ToR authority (D28):** the client delegated the decision, and what the owner says applies. **Warn the owner of every deviation from the ToR, Proposal or plan, plainly, when it happens.** The owner decides; record it as a `D#`. Never send them elsewhere for approval.
+- **The owner is the ToR (D81, 2026-12-04, replacing D28's warnings):** what the owner says is the scope. Don't flag work as outside the ToR or Proposal, and don't cite them as a limit. Do say plainly when new work changes one of the owner's own earlier decisions, and record each decision as a `D#`. Never send them elsewhere for approval.
 - The owner drives the browser and Claude observes. Give **numbered clicks for one small step**, then wait for "done". Say exactly what to report back. Don't assume a click happened: a background-task notice is not a reply.
-- The owner knows the portal and the client. Their word on scope overrides the plan, so ask early for each flow: which filters, which fields, what limits the volume. Record each answer as a `D#` decision in `docs/PROJECT_PLAN.md` §8 and in the flow's note, and flag it when it departs from the ToR.
+- The owner knows the portal and the client. Their word on scope overrides the plan, so ask early for each flow: which filters, which fields, what limits the volume. Record each answer as a `D#` decision in `docs/PROJECT_PLAN.md` §8 and in the flow's note.
 - **Detail-page data is the main purpose of the tool (D25),** not an extra. The two main uses of the output are analysing tenders by a department's PEs, and one contractor's whole journey (D24).
 - Flow 2 set the pattern for what the owner wants: panel filters chosen per flow, a checkerboard for notice data, and mandatory filters that keep a run a sensible size. Measure a run's size (`totalPages`) before agreeing a limit, and give the time estimate.
 - Recommend one option; don't just list them. Plain language, short messages. Say so plainly when a check failed or was skipped.

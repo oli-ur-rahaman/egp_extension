@@ -669,68 +669,134 @@ Every module below lists purpose, the pages it touches, tasks, Claude's automate
 
 ---
 
-### M15 — Lookup by ID (D56): FUTURE WORK (D64), not built
+### M15 — Lookup by ID (D56, D57): planned in detail 2026-12-04, not built
 
-**Status: future work.** The owner set this aside on 2026-11-09 until the current plan is done; it needs a recon session on the live portal first. Presets and history (D60, D63) are future work too.
+**Status: planned (D82), next to build.** The owner's design is D57 (modes and stages), D59 (Detailed report), D61 (APP-to-tender route, study types), D62 (output), D63 (no 100-ID limit). The owner is the ToR (D81).
 
-**Purpose:** today the tool starts from filters and finds many rows. This starts from IDs the user already holds and fetches exactly those. **Outside the ToR and Proposal, by the owner's decision.**
+**Purpose:** the other runs start from filters and find many rows. This starts from IDs the user already holds and follows each one through its life: APP, Tender, Contract, Experience.
 
-**Owner's design (2026-11-07, D57), which replaces the two fixed modes first proposed here:**
+#### What is already known (owner's answers, 2026-12-04, D82)
 
-| Mode | The user gives | Then chooses |
-|---|---|---|
-| **A. Tender IDs** | One or many Tender IDs | Stages, then groups and fields |
-| **B. APP IDs** | One or many APP IDs; an APP's several rows are all taken | All entries, or leave out cancelled and re-tendered; then stages; then groups and fields |
-| **C. Detailed report (D59)** | A tick on Flow 3's filter page, on its normal search | The same as B, for every row found |
-
-**Stages:** APP, Tender, Contract, Experience, in any combination, not necessarily in sequence. **Palette:** stage opens to groups, group opens to fields, all unticked. **Time:** an estimate always shows. When it's excessive, the tool says to reduce the IDs and suggests a batch size (Mode C: says to narrow the filters).
-
-**The gap this design must close, found 2026-11-07:** the portal shows no way forward from an APP package to its tender. Flow 3's list and all 6 saved package pages carry no Tender ID, no status and no tender link; Flows 2 and 4 have no APP or package filter. So Modes B and C can't yet reach Tender, Contract or Experience, and "leave out cancelled and re-tendered" can't be read from an APP row. **Route, the owner's (D61):** from the APP row, apply department, Procuring Entity, nature and method on Flow 2, then find the work's name in that table; the package's expected advertisement date can narrow the dates further. **Claude's added step:** open the notice and confirm its App ID and Package No., so a similar name can't give a wrong match. Before building, test on live data: how often it finds the tender, and how many notices it opens. Also try the header quick search (`#txtKeyword`) by Package No., which would be quicker if it works. Logged out, LTM tenders aren't listed on Flow 2, so they can't be found this way. **Study types (D61):** APP IDs, Tender IDs, Project Name, Procuring Entity + Financial Year, Procuring Entity + Budget Type, Contract Awarded To.
-
-**How a tender is traced.** Each stage is an ordinary search with only the ID filled in, then the detail page of what it finds:
-
-| Stage | Search | Then | What is already known |
+| # | Question | Owner's answer | What it does to the build |
 |---|---|---|---|
-| 1. Tender | Flow 2, `tenderId` | Notice page | The notice gives App ID and Package No. Logged out, LTM tenders aren't listed on Flow 2 (insight 47) |
-| 2. APP | Flow 3, `appId` from stage 1, **with Financial Year blank** | The package whose Package No. matches | One APP holds many packages, so matching is by Package No. The page preselects the year (insight 70) |
-| 3. Contract | Flow 4, `tenderId` | Contract page | One contractor per tender, per the owner; a JVCA has at most 3 partners (D62). Works for LTM logged out (insight 56) |
-| 4. Experience | Flow 5, `tenderId` | Experience record | Often none, especially for recent contracts (insight 71). Manual records have no Tender ID, so they can't be found this way (insight 76) |
+| 1 | Do Flows 2 to 5 answer a search with only the ID filled in? | **Yes** | Each stage is one search with only the ID filled in, then its detail page |
+| 2 | Does an LTM notice open logged out? | **No** | Logged out, an LTM tender's Tender and APP stages read "Hidden when logged out"; its Contract and Experience still work (insight 56). The panel warns before a logged-out lookup, as Flow 2 does (D33) |
+| 3 | Is a Flow 5 search by Tender ID slow? | **Moderate** | The estimate uses a slower figure for the Experience stage; the slow-down rule (D74) covers the rest |
+| 4 | Logged in, do Flows 4 and 5 search outside the user's department? | **Yes** | Logged in, no stage is limited to the user's department |
 
-**A stage with nothing is an answer, not a failure:** a tender not yet awarded has no contract. Each stage records Found, Not found or Refused for each ID, so the file never leaves the user guessing.
+**From the code and saved pages (2026-12-04):**
+- Requests already go out from the page as `fetch` to the portal's own address, with the flow passed in each message (`src/content/agent.js`). So one e-GP tab can search every flow; the tab need not be on that flow's page. No new tab is opened (D47, insight 64).
+- On saved Flow 2 lists, the notice's hidden `id` equals the row's Tender ID (5 of 5 rows checked).
+- The notice carries App ID (`app_id`), Package (`package`), status (`status_detail`) and the re-tendered ID (`retendered_id`). The Flow 3 package page carries `package_no_detail`; Flow 4's contract page `package_no` and `tender_id_detail`; Flow 5's record `tender_id_detail`.
+- Flow 3 has an App ID filter (`appId`) and a Package No. filter (`pkgNo`). Flows 2, 4 and 5 have a Tender ID filter.
 
-**Output (D62, decided by the owner):** the usual two sheets, About and Data. **One row per Tender ID, all in one sheet,** with a column group per stage, so nothing needs relating across sheets. About lists IDs asked for, found and not found. Each stage has a Found column. One tender has one contractor; JVCA partners (at most 3) stay in that row. Should a tender ever show two contracts, both are kept in the cell and the row is flagged. For a package with no tender yet, the row is identified by Package ID.
+#### How one Tender ID is traced (Mode A)
 
-**Time (planning figures, D27):** Mode A takes about 8 requests per tender, about 35 seconds, so 100 tenders take about 1 hour, up to 1.5 with slow-downs. Mode B takes 1 request per APP plus 1 per package. A saved sample held about 3 packages per APP, but a large APP holds many more, so the real count is taken first, as in D27.
+| Stage | Request 1: search with only the ID | Request 2+: detail | Result recorded |
+|---|---|---|---|
+| **Tender** | Flow 2, Tender ID; Status set to All (to check in T02), dates blank | The notice | Found, Not found, Hidden when logged out, Refused |
+| **APP** | Flow 3, App ID from the notice, **Financial Year blank** (the page preselects a year, insight 70) | The package page whose Package No. equals the notice's Package; never by position | Found, Not found, Not reached (no notice) |
+| **Contract** | Flow 4, Tender ID | Each contract page (usually 1) | Found (count), None yet, Refused |
+| **Experience** | Flow 5, Tender ID, Tender Type All | Each record (often none, insight 71) | Found (count), None, Refused |
 
-**To check on the live portal before building (small requests, with the owner):**
+- Stages are chosen by the user, in any combination. APP needs the notice, so ticking APP also reads the notice even when Tender's fields are unticked.
+- **Nothing found is an answer, not a failure.** A tender not yet awarded has no contract; the row says "None yet".
+- **Several contracts for one tender** (lots): all are kept in the cell, separated by a line break, and the row is flagged (D62).
+- **Requests per tender:** about 8 when all four stages are ticked (2 per stage). At today's pace (about 4.4 s a request) and Flow 5 moderately slow: **about 40 s a tender; 100 tenders about 1.1 hours**, up to 1.6 with slow-downs. Over 6 hours, sprints apply (D74) and the panel suggests a batch size (D63). There is no 100-ID limit (D63).
 
-| # | Question | Why it matters |
+#### APP IDs (Mode B): the open route
+
+Flow 3 by App ID (Financial Year blank) lists every package of the APP; each package page is one request. **The gap:** a package page has no Tender ID and no link to its tender. Candidate routes, to be tested in T03 on packages whose tenders we already know, cheapest first:
+
+| Route | How | Cost per package |
 |---|---|---|
-| 1 | Do Flows 2 to 5 answer a request with only the ID filled in, Department and dates blank? | The whole module rests on this. From the page code: Flow 2 needs "at least one filter"; Flows 3 to 5 don't block. **Not yet tried** |
-| 2 | Does an LTM notice open logged out, given its Tender ID? | Whether a logged-out journey can include LTM tenders |
-| 3 | Is a Flow 5 search by Tender ID slow with Tender Type on All (E12)? | If so, the time above is too low |
-| 4 | Logged in, do Flows 4 and 5 search outside the user's department? | Still open from D35 |
+| a | The header quick search (`#txtKeyword`) by Package No. | 1 search |
+| b | Flow 4's Keyword filter by Package No. (finds awarded work only) | 1 search |
+| c | Flow 2's Reference No. filter, if the notice's reference holds the Package No. | 1 search |
+| d | The owner's route (D61): Flow 2 by Procuring Entity, nature and method, published in a window around the package's expected advertisement date; match the work's name | 1 search + pages |
 
-| Task | Description | Est. |
-|---|---|---|
-| M15-T01 | Live checks 1 to 4 above, with the owner | 30 min |
-| M15-T02 | Input box and its checks; entry in the panel; estimate | 3 h |
-| M15-T03 | Engine: a queue of stages per ID, each saved, resumable, and stopping as a run does on a block or lost session | 4 h |
-| M15-T04 | Mode A linking: App ID and Package No. from the notice; package matching; several contracts per tender | 3 h |
-| M15-T05 | Mode B: all packages of each APP, with paging | 1 h |
-| M15-T06 | Workbook: About and Data, one row per Tender ID (D62); found and not found per ID | 4 h |
-| M15-T07 | Fake portal answers by ID, including no contract, no experience, several contracts, refused and unknown IDs | 2 h |
+Whichever route finds the tender, **the notice is then opened and its App ID and Package No. must match the package**, so a similar name can't give a wrong match. A package whose tender isn't found reads "No tender found" and is kept, identified by Package ID (D62). "Leave out cancelled and re-tendered" reads the tender's status and re-tendered ID from the notice, so it applies only to packages whose tender was found.
 
-- **Automated:** M15-AT1 input checks: mixed separators, repeats, non-numbers, 101 IDs · M15-AT2 a tender at every stage of life (notice only, contract, experience, cancelled) gives the right Found and Not found · M15-AT3 stopping and resuming mid-journey loses and repeats nothing · M15-AT4 a package is matched by Package No., never by position.
+#### The panel
+
+1. A **Lookup by ID** choice at the top of the panel, usable from any e-GP page.
+2. **Input:** a paste box for Tender IDs or APP IDs (a switch between the two). Accepts commas, spaces, new lines and Excel columns; removes repeats; lists anything that isn't a number; shows the count.
+3. **Stages:** four ticks (APP, Tender, Contract, Experience), all unticked (D57). Each opens to its groups (the flow's existing clusters), each group to its fields, all unticked. Mode B adds "All packages" or "Leave out cancelled and re-tendered".
+4. **Login:** shows the state. Logged out, warns that LTM tenders' notices are hidden and suggests logging in (D82, answer 2).
+5. **Estimate** before Start, from the count and stages ticked; over 6 hours, suggests a batch size.
+6. **Run screen:** the existing one, with a count per stage (Found / None / Hidden / Refused), pause, resume, sprints and the Activity log.
+
+#### The file (D62)
+
+- **About:** IDs asked for, found and not found per stage; login state; stages and fields chosen; time taken; any ID that wasn't a number.
+- **Data:** one row per Tender ID (Mode A) or per package (Mode B), in the order pasted. A column group per stage, each starting with its result column (Found, None yet, Hidden when logged out, Refused, Not reached), then the fields chosen, coloured by stage. Several contracts or experience records share their cell, and a **Several** column flags the row.
+- File name as all runs: `PDMS_<date>_<time>.xls` (D73).
+
+#### How it fits the code
+
+| Part | Change |
+|---|---|
+| `profiles/eprocure.gov.bd.json` + `schema.json` | A `lookup` section: for each stage its flow, the ID filter, fields that must be sent blank or as All, and which notice field links to the next stage. No site knowledge in `src/` (hard rule) |
+| `src/shared/lookup-plan.js` (new) | Pure: reading the pasted IDs; the next step for one ID from what is saved; the estimate |
+| `src/content/page-filters.js` | Build a search from the profile alone (defaults, plus the one ID), without the page |
+| `src/background/service-worker.js` | The transport names the flow per request, not only the run's flow |
+| `src/background/engine.js` | A `lookup` phase: one ID's next step at a time, saved after every request, so stopping and resuming loses and repeats nothing; reuses pause, retry, slow-down, sprints and the log |
+| `src/panel/` | The Lookup screen; the run screen's per-stage counts |
+| `src/shared/export.js` | The lookup workbook |
+| `tests/mock-server/` | Answers by ID for every stage and outcome |
+
+#### Phases, tasks and checks
+
+**L0 — Live study (logged in, smallest requests; self-runs logged in `docs/recon/self-run-log.md`)**
+
+| Task | Description | Est. | Status |
+|---|---|---|---|
+| M15-T01 | The owner's answers to the four questions | — | [x] 2026-12-04 (D82) |
+| M15-T02 | On 3 Tender IDs from the owner (one awarded with an experience record, one LTM, one not yet awarded): record the exact request of each stage's ID-only search; confirm Flow 2's Status and Flow 3's Financial Year must be sent as All and blank; time each stage | 1 h | [ ] |
+| M15-T03 | On 2 or 3 APP IDs from the owner, with packages whose tenders are known: try routes a to d above; record hit rate and requests per package. **Chooses Mode B's route** | 2 h | [ ] |
+
+**L1 — Mode A, Tender IDs**
+
+| Task | Description | Est. | Status |
+|---|---|---|---|
+| M15-T04 | Profile `lookup` section, schema and profile tests | 2 h | [ ] |
+| M15-T05 | `lookup-plan.js`: input reading, next step, estimate | 3 h | [ ] |
+| M15-T06 | A search built from the profile alone; transport names the flow per request | 2 h | [ ] |
+| M15-T07 | Engine `lookup` phase with per-stage results | 4 h | [ ] |
+| M15-T08 | Panel: Lookup screen, stage, group and field ticks, login warning, estimate, run counts | 4 h | [ ] |
+| M15-T09 | Workbook: About and Data, one row per Tender ID | 4 h | [ ] |
+| M15-T10 | Fake portal by ID (notice only, awarded, with experience, several contracts, LTM logged out, refused, unknown ID); browser test end to end | 3 h | [ ] |
+
+**L2 — Mode B, APP IDs** (after T03 has chosen the route)
+
+| Task | Description | Est. | Status |
+|---|---|---|---|
+| M15-T11 | All packages of each APP, with paging, and each package page | 2 h | [ ] |
+| M15-T12 | Package to tender by T03's route, confirmed on the notice; then Mode A's stages for each tender; leave out cancelled and re-tendered | 4 h | [ ] |
+| M15-T13 | Workbook: one row per package; "No tender found" kept | 2 h | [ ] |
+| M15-T14 | Fake portal for APPs; tests | 2 h | [ ] |
+
+**L3 — Trace from a search (D59 Detailed report, D61 study types)**
+
+| Task | Description | Est. | Status |
+|---|---|---|---|
+| M15-T15 | A **Trace each tender** tick on Flow 2, 4 and 5 runs: when the list is done, its Tender IDs go through Mode A, into the same file. This covers the study types Project Name, Procuring Entity + Financial Year, Procuring Entity + Budget Type (Flow 2) and Contract Awarded To (Flow 4 or 5) without new inputs | 3 h | [ ] |
+| M15-T16 | The same tick on Flow 3 (D59, Mode C), through Mode B | 2 h | [ ] |
+
+**Total:** L0 3 h with the owner; L1 about 22 h (3 working days); L2 about 10 h; L3 about 5 h.
+
+- **Automated:** M15-AT1 input reading: mixed separators, repeats, non-numbers, 1,000 IDs · M15-AT2 a tender at every stage of life (notice only, contract, experience, cancelled, several contracts) gives the right result per stage · M15-AT3 stopping and resuming mid-journey loses and repeats nothing · M15-AT4 a package is matched by Package No., never by position · M15-AT5 logged out, an LTM tender reads "Hidden when logged out" for Tender and APP and still has its Contract · M15-AT6 the estimate for 100 and 1,000 IDs, and the batch-size suggestion over 6 hours.
 - **Manual:**
-  - [ ] M15-MC1 The owner gives 5 Tender IDs at different stages, and checks each sheet against the portal
-  - [ ] M15-MC2 The owner gives 3 APP IDs, including a large one, and checks the package count against the portal
+  - [ ] M15-MC1 The owner gives 5 Tender IDs at different stages and checks each column group against the portal
+  - [ ] M15-MC2 The owner gives 3 APP IDs, including a large one, and checks the package count and the tenders found
   - [ ] M15-MC3 A logged-out and a logged-in lookup of the same LTM tender are compared
-- **Exit:** the above pass, and the owner has decided the questions below.
+  - [ ] M15-MC4 A Flow 4 run by contractor with Trace each tender ticked gives that contractor's whole journey (D24)
+- **Exit:** the above pass.
 
-**Open questions for the owner:** whether a Company Unique ID should be a further input (D24); what to do if the APP-to-tender route is too slow.
+**Separate from M15, still future (D60, D63):** named filter presets, and finished runs kept until the user deletes them. Planned after M15.
 
 ---
+
 
 ## 8. Test strategy
 
@@ -973,6 +1039,7 @@ Append one line per working block. Demo and feedback dates matter contractually 
 | 2026-11-23 | — | Flow 1 export (M10), D80 | **Flow 1 file by row type built (v0.13.0, profile 1.7.0).** Owner's choices: only the new sheets; budget Total rows on one `Totals` sheet; prefixes `Dev_`, `Rev_`, `Own_` (in the profile, next to each table). A sheet exists only for a row type that appears; names Excel would refuse are cleaned, cut to 31 characters and kept unique. The About sheet counts each sheet's rows. Checked on the saved real report: `Dev_OTM(Goods)`, `Dev_OTM(Works)`, `Rev_LTM(Works)`, `Rev_OTM(Works)`, `Rev_RFQU(Works)`, `Totals`. 387 unit tests, 42 browser tests pass. | Not yet run live. Owner: reload PDMS (0.13.0), run a small Flow 1 grab, open the file. |
 | 2026-11-23 | — | Flow 1 export (M10), D80 | **Owner tested v0.13.0 live: "seems ok".** Asked for the totals split by budget: **v0.13.1** replaces the single `Totals` sheet with `Dev_Total`, `Rev_Total`, `Own_Total`, each right after its budget's row-type sheets (one Total row per report). 387 unit tests; both Flow 1 browser tests pass. | Owner checks again on 0.13.1. Next: plan the future builds (D78). |
 | 2026-11-23 | — | D80, release | **Owner checked v0.13.1: "seems ok".** Release made: `npm run package` → `release/PDMS_v0.13.1.zip` (278 KB, git-ignored, home PC). | Next: plan the future builds with the owner (D78), starting from M15's open gap. |
+| 2026-12-04 | — | D81, D82; M15-T01 | **Owner: "I am the ToR" (D81)**; ToR-deviation warnings stop. **Owner answered M15's four live questions (D82):** ID-only searches work; an LTM notice doesn't open logged out; Flow 5 by Tender ID is moderately slow; logged in, Flows 4 and 5 search outside the department. **M15 planned in detail** (§7 M15): Mode A (Tender IDs) first, Mode B (APP IDs) after a route study, then a Trace each tender tick on Flow 2–5 runs for D59 and the D61 study types. Found in the code: one e-GP tab can already search every flow; the notice's hidden id equals the Tender ID. | Owner: give 3 Tender IDs (awarded with experience, LTM, not yet awarded) for M15-T02, and 2–3 APP IDs for M15-T03. |
 
 **Milestone record**
 
@@ -989,14 +1056,14 @@ Append one line per working block. Demo and feedback dates matter contractually 
 
 ## 13. Immediate next steps (this week)
 
-### ▶ Resume here (updated 2026-11-23, home PC)
+### ▶ Resume here (updated 2026-12-04)
 
 **Where we are.** Build **v0.13.1**. Every flow has run live through PDMS, logged out and logged in; a one-hour run (1,191 detail pages) finished clean; the owner's recovery checks passed (network cut, Chrome closed, logged out mid-run). Built: side panel, live filters, office picker and hierarchy editor, size check and estimate, checkerboard, list and detail collection, Flow 1's 8 combinations, save and resume, sprints and slowing down, activity log, 30-day clean-up, Excel files, and `npm run package` (a zip with an install guide for the client).
 
 **Next, in the owner's order (2026-11-23):**
 1. **Health check** after 11 days away: `npm run verify`, `npm run e2e`, then one small live search through PDMS on the owner's own tab.
 2. **New work: Flow 1 sheets by row type (D80).** [x] Built in v0.13.0; owner's live check "seems ok". [x] v0.13.1: one Total sheet per budget (`Dev_Total`, `Rev_Total`, `Own_Total`). [x] Owner checked 0.13.1; released as `PDMS_v0.13.1.zip`.
-3. **Plan the future builds with the owner (D78):** M15 Lookup by ID, the Detailed report, presets and history, the study types.
+3. **Plan the future builds with the owner (D78):** [x] M15 Lookup by ID planned in detail (§7 M15, D82), owner's choice to work on next. **Next: M15-T02** (3 Tender IDs from the owner) and **M15-T03** (2–3 APP IDs), then build L1 Mode A. Presets and history come after M15.
 4. **M11-T02–T04 change report.** Agreed in principle with the owner: report each selector as found or missing. The profile has one selector per item and no backups, so "degraded" doesn't arise yet. Copy the page fingerprints from `tests/fixtures/manifest.json` into `profiles/`, so the installed PDMS has a "before" to compare with. A changed fingerprint means "look closer"; a missing selector means stop.
 5. **M11-T09, T05, T06 hidden Dev screen.** The owner runs the hash tool and gives only the hash (Q7).
 6. **M11-T07** repairs with one-click undo, and their audit log (M12-T04).
