@@ -412,6 +412,24 @@ describe('sprints (D27) and slowing down (M8-T01)', () => {
     const got = await settled(t.store, run.id);
     expect(got.slow).toEqual({ kind: 'detail', factor: 3, normalMs: 100, nowMs: 300 });
   });
+
+  it('answers under the floor are quick: 0.05 s becoming 0.15 s is not a slow portal (D85, owner\'s run of 2026-12-05)', async () => {
+    const slowDown = { firstAnswers: 2, lastAnswers: 2, slowAt: 2, normalAt: 1.5, maxFactor: 4, floorMs: 1000 };
+    const t = timedSetup(30, { ...pacing, paceMs: 1000, slowDown }, (kind, i) => (kind === 'detail' && i >= 2 ? 150 : 50), { size: 30, clusters: ['identity'] });
+    const run = await t.engine.start(t.plan);
+    const got = await settled(t.store, run.id);
+    expect(got.slow).toBeNull();
+    expect(t.waits.every((w) => w === 1000)).toBe(true);
+    expect(got.log.some((e) => /answering slowly/.test(e.text))).toBe(false);
+  });
+
+  it('with the floor, a page that really is slow still slows the pace', async () => {
+    const slowDown = { firstAnswers: 2, lastAnswers: 2, slowAt: 2, normalAt: 1.5, maxFactor: 4, floorMs: 1000 };
+    const t = timedSetup(30, { ...pacing, paceMs: 1000, slowDown }, (kind, i) => (kind === 'detail' && i >= 2 ? 3000 : 50), { size: 30, clusters: ['identity'] });
+    const run = await t.engine.start(t.plan);
+    const got = await settled(t.store, run.id);
+    expect(got.slow).toMatchObject({ kind: 'detail', factor: 3 });
+  });
 });
 
 describe('estimate (D27)', () => {

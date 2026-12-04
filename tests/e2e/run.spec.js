@@ -386,15 +386,16 @@ test('a run pauses after each sprint and says so; Resume starts the next; one co
 });
 
 test('when the portal slows down, the run waits longer and says why; back to normal when it recovers (M8-T01)', async () => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   const t = await setup({ rows: 40, paceMs: 40, latencyMs: 30 });
   try {
     await flow2Plan(t);
     await cluster(t, 'identity').check();
     await t.panel.locator('#run-start').click();
     await expect(t.panel.locator('#run-numbers')).toContainText(/Detail pages read(8|9|\d\d) of/, { timeout: 30000 });
-    t.portal.state.latencyMs = 400;
-    await expect(t.panel.locator('#run-slow')).toContainText('The portal is answering slowly', { timeout: 30000 });
+    // Really slow: over the profile's 1 s floor, under which a page counts as quick (D85).
+    t.portal.state.latencyMs = 4500;
+    await expect(t.panel.locator('#run-slow')).toContainText('The portal is answering slowly', { timeout: 60000 });
     await expect(t.panel.locator('#run-slow')).toContainText('waits 4 times as long');
     t.portal.state.latencyMs = 30;
     await expect(t.panel.locator('#run-slow')).toHaveCount(0, { timeout: 30000 });

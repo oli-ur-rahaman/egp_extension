@@ -381,8 +381,8 @@ export function lookupColumns(profile, run) {
   for (const stage of cfg.stages.filter((s) => s.ticked)) {
     const fill = STAGE_FILL[stage.id] ?? FILL.list;
     const section = profile.lookup.stages.find((s) => s.id === stage.id);
-    columns.push({ fill, header: `${stage.name}: result`, type: 'text', width: 14, value: (row) => resultText(stage.id, row.lk?.[stage.id]?.result) });
-    if (stage.many) columns.push({ fill, header: `${stage.name}: how many`, type: 'number', width: 9, value: (row) => (row.lk?.[stage.id]?.done ? String(row.lk[stage.id].records?.length ?? 0) : '') });
+    columns.push({ fill, header: `${stage.name}: result`, type: 'text', width: 14, value: (row) => resultText(stage.id, row.lk?.[stage.id]?.result, row.lk?.[stage.id]?.why) });
+    if (stage.many) columns.push({ fill, header: `${stage.name}: how many`, type: 'number', width: 9, value: (row) => (row.lk?.[stage.id]?.done && row.lk[stage.id].result !== 'skipped' ? String(row.lk[stage.id].records?.length ?? 0) : '') });
     for (const group of stageGroups(profile, section)) {
       for (const f of group.fields.filter((x) => cfg.chosen.includes(x.id))) {
         const type = f.type === 'moneyWithCurrency' ? f.type : f.type ?? 'text';
@@ -439,7 +439,9 @@ export function buildLookupWorkbook({ profile, run, rows, toolVersion, profileVe
   title(`Lookup by ${cfg.inputName}`, 14);
   gap();
   title('What was done');
-  para(`Took each ${cfg.inputName} you gave and looked for it at each stage you ticked (${ticked.map((s) => s.name).join(', ')}), with only the ID filled in. A stage's detail page was opened where one of its fields was ticked, or where a later stage needed it: the notice gives the APP, whose package is matched by Package No. One row per ${cfg.inputName}, in the order you gave them.`, 58);
+  const skips = [...new Set(cfg.stages.filter((s) => s.ticked && s.skipWhen).map((s) => s.skipWhen.label))];
+  const skipped = cfg.stages.filter((s) => s.ticked && s.skipWhen).map((s) => s.name);
+  para(`Took each ${cfg.inputName} you gave and looked for it stage by stage (${cfg.order.map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}), every ${cfg.inputName} through one stage before the next, with only the ID filled in. Each stage's search row is kept whole; its detail page was opened where one of its fields was ticked, or where a later stage needed it: the notice gives the APP, whose package is matched by Package No.${skipped.length ? ` ${skipped.join(' and ')} ${skipped.length === 1 ? 'was' : 'were'} not checked for tenders whose Status is ${skips.join('; ')}, as none can exist yet; their result says "Not checked" and the Status.` : ''} One row per ${cfg.inputName}, in the order you gave them.`, 86);
   gap();
   title('The grab');
   kv('Portal', `e-GP Bangladesh, ${siteHost.replace(/^www\./, '')}`);

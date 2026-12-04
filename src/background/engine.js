@@ -90,7 +90,9 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
     if (s.last.length < rule.lastAnswers) return;
     const normalMs = Math.max(median(s.first), 1);
     const nowMs = median(s.last);
-    const ratio = nowMs / normalMs;
+    // D85: an answer under the floor is quick whatever the start was: 0.05 s becoming 0.1 s is not a slow portal.
+    const floor = Math.max(rule.floorMs ?? 1, 1);
+    const ratio = Math.max(nowMs, floor) / Math.max(normalMs, floor);
     const was = run.slow;
     if (ratio >= rule.slowAt) run.slow = { kind, factor: Math.min(rule.maxFactor, Math.round(ratio * 10) / 10), normalMs, nowMs };
     else if (ratio <= rule.normalAt && run.slow?.kind === kind) run.slow = null;
@@ -311,25 +313,41 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
    * M15: one step of Lookup by ID. Finishes the IDs (and stages) that need no request, then makes one request for the
    * next ID and saves what it found on that ID's row before the next step, so a stop or a crash repeats nothing.
    */
+  /**
+   * M15, D85: stage by stage. `pass` is the stage under way and `cursor` the last row it finished, both kept on the run,
+   * so the tally and the place are saved together and a stop can never count a row twice or skip one.
+   */
   async function lookupStep(run) {
     const { cfg } = run.lookup;
+    run.lookup.pass ??= 0;
+    run.lookup.cursor ??= -1;
     for (;;) {
-      const row = await store.nextPending(run.id);
-      if (!row) {
+      const stageId = cfg.order[run.lookup.pass];
+      if (!stageId) {
         run.phase = 'done';
         return;
       }
-      const step = nextStep(row, cfg);
+      const row = await store.nextPendingAfter(run.id, run.lookup.cursor);
+      if (!row) {
+        run.lookup.pass += 1;
+        run.lookup.cursor = -1;
+        const next = cfg.stages.find((x) => x.id === cfg.order[run.lookup.pass]);
+        if (next) note(run, 'info', `${next.name} stage, for all ${count(run.lookup.total)} ${run.lookup.total === 1 ? cfg.inputName : cfg.inputPlural}.`);
+        continue;
+      }
+      const step = nextStep(row, cfg, stageId);
       if (!step) {
-        await store.updateRow(run.id, row.key, { lk: row.lk ?? {}, pending: 0 });
-        run.lookup.done += 1;
-        for (const stage of cfg.stages) {
-          const result = row.lk?.[stage.id]?.result;
-          if (!result) continue;
-          const tally = (run.lookup.tally[stage.id] ??= {});
+        run.lookup.cursor = row.seq;
+        run.lookup.steps = (run.lookup.steps ?? 0) + 1;
+        const result = row.lk?.[stageId]?.result;
+        if (result) {
+          const tally = (run.lookup.tally[stageId] ??= {});
           tally[result] = (tally[result] ?? 0) + 1;
         }
-        note(run, 'info', rowSummary(row, cfg));
+        if (run.lookup.pass === cfg.order.length - 1) {
+          run.lookup.done += 1;
+          note(run, 'info', rowSummary(row, cfg));
+        }
         continue;
       }
       if (step.kind === 'settle') {
@@ -522,17 +540,19 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         slow: null,
         stats: { rows: 0, detailTotal: 0, detailDone: 0, detailFailed: 0, refused: 0, multiLot: 0 },
         log: [],
-        lookup: plan.lookup ? { cfg: plan.lookup.cfg, total: plan.lookup.ids.length, done: 0, tally: {}, repeats: plan.lookup.repeats ?? 0, bad: plan.lookup.bad ?? [] } : null,
+        lookup: plan.lookup ? { cfg: plan.lookup.cfg, total: plan.lookup.ids.length, done: 0, pass: 0, cursor: -1, steps: 0, tally: {}, repeats: plan.lookup.repeats ?? 0, bad: plan.lookup.bad ?? [] } : null,
       };
       const login = plan.loggedIn === true ? ' Logged in.' : plan.loggedIn === false ? ' Logged out.' : '';
       note(run, 'info', plan.lookup
-        ? `Started: ${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural} to trace through ${plan.lookup.cfg.stages.map((x) => x.name).join(', ')}.${login}`
+        ? `Started: ${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural} to trace, stage by stage: ${plan.lookup.cfg.order.map((id) => plan.lookup.cfg.stages.find((x) => x.id === id).name).join(', ')}.${login}`
         : plan.offices
         ? `Started: ${plural(plan.offices.length, 'report')} to read.${login}`
         : `Started: ${plural(plan.rows ?? 0, 'row')} on ${plural(plan.totalPages ?? 1, 'list page')}${plan.searches ? `, ${count(plan.searches.length)} offices searched one at a time` : ''}; ${run.clusters.length ? 'with detail pages' : 'list only'}.${login}`);
       if (plan.lookup) {
         await store.addRows(run.id, plan.lookup.ids.map((id) => ({ key: id, pending: 1, lk: {} })));
         run.stats.rows = plan.lookup.ids.length;
+        const first = plan.lookup.cfg.stages.find((x) => x.id === plan.lookup.cfg.order[0]);
+        note(run, 'info', `${first.name} stage, for all ${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural}.`);
       }
       await store.saveRun(run);
       onChange(run);

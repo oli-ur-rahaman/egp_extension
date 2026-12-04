@@ -29,7 +29,8 @@ export function estimate({ pacing, listRequests, detailRequests }) {
   return {
     low,
     high,
-    text: lowText === highText ? `About ${lowText}` : `About ${lowText} to ${highText}`,
+    // "About under 2 minutes to 2 minutes" reads badly: a short run says "Up to" or "Under".
+    text: lowText.startsWith('under') ? (highText.startsWith('under') ? 'Under 2 minutes' : `Up to ${highText}`) : lowText === highText ? `About ${lowText}` : `About ${lowText} to ${highText}`,
     listText: roundTime(listTime),
     detailText: roundTime(detailTime),
     level: low > 24 * HOUR ? 'unrealistic' : low > 6 * HOUR ? 'long' : 'ok',
@@ -45,8 +46,12 @@ export function estimate({ pacing, listRequests, detailRequests }) {
  */
 export function timeLeft(run) {
   if (run.requests < 3 || run.status !== 'running') return null;
-  // M15: from the time each ID has taken so far.
-  if (run.lookup) return run.lookup.done ? roundTime(((run.activeMs / run.lookup.done) * (run.lookup.total - run.lookup.done)) / 1000) : null;
+  // M15, D85: from the time each ID's stage has taken so far, over the stages still to go.
+  if (run.lookup) {
+    const all = run.lookup.total * run.lookup.cfg.order.length;
+    const steps = run.lookup.steps ?? 0;
+    return steps ? roundTime(((run.activeMs / steps) * (all - steps)) / 1000) : null;
+  }
   const perRequest = run.activeMs / run.requests;
   let left;
   if (run.phase === 'report') left = run.offices.length - run.officeIndex;
@@ -60,7 +65,7 @@ export function timeLeft(run) {
 export function progressOf(run) {
   if (run.phase === 'done' && run.status !== 'stopped') return 1;
   if (run.offices) return run.officeIndex / Math.max(1, run.offices.length);
-  if (run.lookup) return run.lookup.total ? Math.min(1, run.lookup.done / run.lookup.total) : 0;
+  if (run.lookup) return run.lookup.total ? Math.min(1, (run.lookup.steps ?? 0) / (run.lookup.total * run.lookup.cfg.order.length)) : 0;
   const details = run.clusters.length ? run.expected ?? run.stats.rows : 0;
   const listPages = Math.max(1, run.totalPages);
   const done = run.phase === 'list' && run.sweep === 1 ? run.page - 1 : listPages;

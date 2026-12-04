@@ -1,8 +1,9 @@
 // @ts-nocheck: lookup rows and the profile are free-form JSON. Covered by tests/unit/lookup.test.js.
-// M15 Lookup by ID (D56, D57, D62, D82, D83). Pure: no messaging, no storage, so every step can be tested on its own.
-// Each ID goes through the stages in the profile's order. A stage is a search with only its ID filled in, then the detail
-// page of each row whose key is that ID. What each stage found is kept on the ID's row, so a run can stop and carry on
-// at any point without asking for anything twice. Portal knowledge comes from the profile's `lookup` section.
+// M15 Lookup by ID (D56, D57, D62, D82, D83, D85). Pure: no messaging, no storage, so every step can be tested on its own.
+// D85: stage by stage. Every ID goes through the first stage (Tender, always) before any goes through the next. A stage is
+// a search with only its ID filled in, then the detail page of each row whose key is that ID. A stage is left out for an
+// ID whose tender Status says it can't have one yet. What each stage found is kept on the ID's row, so a run can stop and
+// carry on at any point without asking for anything twice. Portal knowledge comes from the profile's `lookup` section.
 
 import { estimate } from './estimate.js';
 
@@ -15,11 +16,16 @@ const RESULT_TEXT = {
   refused: 'Refused by the portal',
   failed: "Couldn't read",
   notReached: 'Not reached',
+  skipped: 'Not checked',
 };
 const NONE_TEXT = { tender: 'Not found', app: 'Not found', contract: 'None yet', experience: 'None' };
 
-/** @param {string} stageId @param {string} result */
-export const resultText = (stageId, result) => (result === 'none' ? NONE_TEXT[stageId] ?? 'None' : RESULT_TEXT[result] ?? '');
+/** @param {string} stageId @param {string} result @param {string} [why] why a stage was not checked: the tender's Status, or "no contract" */
+export const resultText = (stageId, result, why) => {
+  if (result === 'none') return NONE_TEXT[stageId] ?? 'None';
+  const text = RESULT_TEXT[result] ?? '';
+  return result === 'skipped' && why ? `${text}: ${why}` : text;
+};
 
 const digits = (v) => String(v ?? '').replace(/\D/g, '');
 const norm = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -73,9 +79,13 @@ export function stageGroups(profile, stage) {
  * @param {{ ticked: string[], chosen: string[] }} choice
  * @param {Record<string, Record<string, string>>} base each flow's blank search, as its page would send it
  */
-export function lookupConfig(profile, { ticked, chosen }, base) {
+export function lookupConfig(profile, { ticked: tickedIn, chosen: chosenIn }, base) {
   const section = profile.lookup;
   const byId = Object.fromEntries(section.stages.map((s) => [s.id, s]));
+  // D85: a stage marked 'always' is run and kept whatever was ticked, and a ticked stage keeps its whole search row.
+  const ticked = section.stages.map((s) => s.id).filter((id) => tickedIn.includes(id) || byId[id].always);
+  const listIds = ticked.flatMap((id) => stageGroups(profile, byId[id]).filter((g) => g.kind === 'list').flatMap((g) => g.fields.map((f) => f.id)));
+  const chosen = [...new Set([...listIds, ...chosenIn.filter((c) => ticked.includes(c.split('.')[0]))])];
   const needed = new Set();
   const need = (id) => {
     if (needed.has(id)) return;
@@ -100,6 +110,8 @@ export function lookupConfig(profile, { ticked, chosen }, base) {
       match: s.match ?? null,
       detail: readByOthers.has(s.id) || chosen.some((c) => c.startsWith(`${s.id}.detail.`)),
       ticked: ticked.includes(s.id),
+      skipWhen: s.skipWhen ?? null,
+      needsFound: s.needsFound ?? null,
     };
   });
   return {
@@ -110,8 +122,8 @@ export function lookupConfig(profile, { ticked, chosen }, base) {
     base: Object.fromEntries(stages.map((s) => [s.flowId, base[s.flowId] ?? {}])),
     maxPages: section.maxPages,
     maxRecords: section.maxRecords,
-    ticked: section.stages.map((s) => s.id).filter((id) => ticked.includes(id)),
-    chosen: [...chosen],
+    ticked,
+    chosen,
   };
 }
 
@@ -126,15 +138,32 @@ function searchValue(row, stage) {
 const firstDetail = (row, stageId, field) => row.lk?.[stageId]?.records?.find((r) => r.detail?.[field])?.detail?.[field] ?? '';
 
 /**
- * The next thing to do for one ID: a search page, a detail page, or 'settle' (record a stage's result; no request).
- * Null when every stage is done.
+ * D85: why a stage is left out for this ID, or null. By the tender's Status (no contract can exist yet), or because the
+ * stage it follows found nothing. A Status that isn't known (the tender wasn't listed) leaves nothing out.
  */
-export function nextStep(row, cfg) {
-  for (const id of cfg.order) {
+export function skipReason(row, cfg, stage) {
+  const rule = stage.skipWhen;
+  if (rule) {
+    const status = String(row.lk?.[rule.stage]?.records?.[0]?.list?.[rule.listKey] ?? '').replace(/\s+/g, ' ').trim();
+    if (status && new RegExp(rule.pattern, 'i').test(status)) return status;
+  }
+  const before = stage.needsFound && stageOf(cfg, stage.needsFound) ? row.lk?.[stage.needsFound] : null;
+  if (before?.done && before.result === 'none') return `no ${stageOf(cfg, stage.needsFound).name.toLowerCase()}`;
+  return null;
+}
+
+/**
+ * The next thing to do for one ID: a search page, a detail page, or 'settle' (record a stage's result; no request).
+ * Null when every stage is done, or, given `only`, when that stage is done.
+ */
+export function nextStep(row, cfg, only) {
+  for (const id of only ? [only] : cfg.order) {
     const stage = stageOf(cfg, id);
     const s = row.lk?.[id] ?? {};
     if (s.done) continue;
     if (!s.listDone) {
+      const why = skipReason(row, cfg, stage);
+      if (why) return { stage: id, kind: 'settle', result: 'skipped', why };
       const value = searchValue(row, stage);
       if (!value) return { stage: id, kind: 'settle', result: 'notReached' };
       if (stage.match && !firstDetail(row, stage.match.stage, stage.match.field)) return { stage: id, kind: 'settle', result: 'notReached' };
@@ -205,6 +234,7 @@ export function settle(row, step, cfg, loggedIn) {
   const s = (row.lk[step.stage] ??= {});
   s.done = true;
   s.records ??= [];
+  if (step.why) s.why = step.why;
   if (step.result) s.result = step.result;
   else if (!s.records.length) s.result = stage.hiddenLoggedOut && loggedIn === false ? 'hidden' : 'none';
   else if (!stage.detail || s.records.some((r) => r.outcome === 'ok')) s.result = 'found';
@@ -217,7 +247,7 @@ export function rowSummary(row, cfg) {
   const parts = cfg.stages.filter((s) => s.ticked).map((stage) => {
     const s = row.lk?.[stage.id] ?? {};
     const n = s.records?.length ?? 0;
-    const text = resultText(stage.id, s.result).toLowerCase();
+    const text = resultText(stage.id, s.result, s.why).replace(/^\w/, (c) => c.toLowerCase());
     return `${stage.name} ${stage.many && s.result === 'found' && n > 1 ? `${n} found` : text}`;
   });
   return `${cfg.inputName} ${row.key}: ${parts.join(', ')}.`;
@@ -232,8 +262,8 @@ export function fieldValue(row, choice) {
 }
 
 /**
- * D27, D63: how long it will take. Every stage is one search; a stage whose detail pages are needed adds one page.
- * Over 6 hours the user is shown a batch size that fits.
+ * D27, D63: how long it will take, at most. Every stage is one search; a stage whose detail pages are needed adds one
+ * page. Stages left out by Status (D85) make it shorter. Over 6 hours the user is shown a batch size that fits.
  */
 export function estimateLookup({ pacing, count, cfg }) {
   const listRequests = count * cfg.stages.length;

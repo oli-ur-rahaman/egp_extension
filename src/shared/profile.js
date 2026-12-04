@@ -234,6 +234,20 @@ function checkLookup(profile) {
       else if (!detailIds(flowOf(link.stage)).includes(link.field)) problems.push(`lookup: stage "${stage.id}" reads "${link.field}", which isn't a detail field of stage "${link.stage}"`);
       else if (order.indexOf(link.stage) > order.indexOf(stage.id)) problems.push(`lookup: stage "${stage.id}" needs stage "${link.stage}", which comes after it in order`);
     }
+    // D85: a stage skipped by another's list value, or by another finding nothing, must come after that stage.
+    const skip = stage.skipWhen;
+    if (skip) {
+      if (!stageIds.includes(skip.stage)) problems.push(`lookup: stage "${stage.id}" skipWhen names stage "${skip.stage}", which doesn't exist`);
+      else if (!listKeys(flowOf(skip.stage)).includes(skip.listKey)) problems.push(`lookup: stage "${stage.id}" skipWhen.listKey "${skip.listKey}" isn't a list key of stage "${skip.stage}"`);
+      else if (order.indexOf(skip.stage) > order.indexOf(stage.id)) problems.push(`lookup: stage "${stage.id}" is skipped by stage "${skip.stage}", which comes after it in order`);
+      try {
+        new RegExp(skip.pattern, 'i');
+      } catch {
+        problems.push(`lookup: stage "${stage.id}" skipWhen.pattern isn't a valid pattern`);
+      }
+    }
+    if (stage.needsFound && !stageIds.includes(stage.needsFound)) problems.push(`lookup: stage "${stage.id}" needsFound names stage "${stage.needsFound}", which doesn't exist`);
+    else if (stage.needsFound && order.indexOf(stage.needsFound) > order.indexOf(stage.id)) problems.push(`lookup: stage "${stage.id}" needs stage "${stage.needsFound}", which comes after it in order`);
   }
   return problems;
 }

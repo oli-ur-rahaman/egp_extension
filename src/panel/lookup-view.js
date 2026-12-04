@@ -1,5 +1,6 @@
 // @ts-nocheck: draws from the profile's free-form JSON. Behaviour is covered by tests/e2e/lookup.spec.js.
-// M15 Lookup by ID (D57): paste IDs, tick stages, open a stage to its groups and a group to its fields, see the time, start.
+// M15 Lookup by ID (D57, D85): paste IDs, tick stages, open a stage to its groups and a group to its fields, see the time, start.
+// D85: Tender is always run; every stage's search row is always kept; ticking a stage takes all its fields, to untick from.
 
 import { estimateLookup, lookupConfig, parseIds, stageGroups } from '../shared/lookup.js';
 import { h, icon } from './icons.js';
@@ -24,8 +25,10 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
   const section = profile.lookup;
   const pacing = profile.pageStates.pacing;
   const known = new Set(section.stages.flatMap((s) => stageGroups(profile, s).flatMap((g) => g.fields.map((f) => f.id))));
-  const ticked = new Set((remembered?.ticked ?? []).filter((id) => section.stages.some((s) => s.id === id)));
+  const ticked = new Set([...(remembered?.ticked ?? []).filter((id) => section.stages.some((s) => s.id === id)), ...section.stages.filter((s) => s.always).map((s) => s.id)]);
   const chosen = new Set((remembered?.chosen ?? []).filter((id) => known.has(id)));
+  /** The fields a user can tick or untick: a search row is always kept (D85). */
+  const optional = (stage) => stageGroups(profile, stage).filter((g) => g.kind !== 'list').flatMap((g) => g.fields);
   let parsed = { ids: [], repeats: 0, bad: [] };
 
   const input = h('textarea', { id: 'lookup-ids', rows: '6', spellcheck: 'false', autocomplete: 'off', 'aria-label': section.input.plural, placeholder: `Paste ${section.input.plural}: one per line, or separated by commas or spaces. A column copied from Excel works.` });
@@ -51,7 +54,7 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
     const cfg = lookupConfig(profile, { ticked: [...ticked], chosen: [...chosen] }, {});
     const why = [];
     if (!count) why.push(`Paste at least one ${section.input.name}.`);
-    if (!ticked.size) why.push('Tick at least one stage.');
+
     reasons.replaceChildren(...why.map((r) => h('li', {}, r)));
     reasons.hidden = !why.length;
     if (count && cfg.stages.length) {
@@ -59,7 +62,7 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
       const pages = cfg.stages.filter((s) => s.detail).length;
       box.replaceChildren(...[
         h('b', {}, time.text),
-        h('span', { class: 'parts' }, `About ${n(cfg.stages.length + pages)} requests for each ${section.input.name}: ${cfg.stages.map((s) => s.name).join(', ')}${pages ? `, with ${pages} detail ${pages === 1 ? 'page' : 'pages'}` : ''}.`),
+        h('span', { class: 'parts' }, `At most ${n(cfg.stages.length + pages)} requests for each ${section.input.name}: ${cfg.order.map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}, stage by stage${pages ? `, with ${pages} detail ${pages === 1 ? 'page' : 'pages'}` : ''}. Fewer where a stage is skipped by Status.`),
         time.batch && h('p', { class: 'hint warn', id: 'lookup-batch' }, `Over 6 hours. To keep a run to one sitting, give about ${n(time.batch)} ${section.input.plural} at a time. Progress is saved if you stop.`),
         time.sprints > 1 && h('p', { class: 'hint' }, `In about ${time.sprints} sprints of up to ${pacing.sprintHours} hours. The run pauses after each one; Resume starts the next. One file at the end.`),
       ].filter(Boolean));
@@ -79,11 +82,21 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
 
   const stageBlocks = section.stages.map((stage) => {
     const groups = stageGroups(profile, stage);
-    const all = groups.flatMap((g) => g.fields);
-    const stageBox = h('input', { type: 'checkbox', 'data-stage': stage.id, 'aria-label': `${stage.name} stage` });
+    const all = optional(stage);
+    const rowFields = groups.filter((g) => g.kind === 'list').flatMap((g) => g.fields).length;
+    const stageBox = h('input', { type: 'checkbox', 'data-stage': stage.id, 'aria-label': `${stage.name} stage`, ...(stage.always ? { checked: true, disabled: true } : {}) });
     const summary = h('small', { 'data-stage-count': stage.id });
     const groupBlocks = groups.map((group) => {
       const count = h('small', { 'data-count': group.id });
+      if (group.kind === 'list') {
+        // D85: always kept, so shown ticked and fixed.
+        count.textContent = `All ${group.fields.length} fields, always kept`;
+        const fixed = h('div', { class: 'cluster-fields', hidden: true, id: `fields-${group.id.replace('.', '-')}` },
+          ...group.fields.map((f) => h('label', { class: 'cluster-field' }, h('input', { type: 'checkbox', checked: true, disabled: true, 'data-field': f.id }), h('span', {}, f.header))));
+        return h('div', { class: 'cluster-group' },
+          h('div', { class: 'cluster-head' }, fold(`Show the fields of ${stage.name}: ${group.name}`, fixed), h('label', { class: 'cluster' }, h('input', { type: 'checkbox', checked: true, disabled: true, 'data-group': group.id, 'aria-label': `All of ${stage.name}: ${group.name}` }), h('span', {}, group.name, count))),
+          fixed);
+      }
       const groupBox = h('input', { type: 'checkbox', 'data-group': group.id, 'aria-label': `All of ${stage.name}: ${group.name}` });
       const boxes = group.fields.map((f) => h('input', { type: 'checkbox', 'data-field': f.id, onchange: (e) => {
         if (e.target.checked) {
@@ -118,18 +131,24 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
     shows.push(() => {
       stageBox.checked = ticked.has(stage.id);
       const on = all.filter((f) => chosen.has(f.id)).length;
-      summary.textContent = !ticked.has(stage.id) ? `${groups.length} groups, ${all.length} fields` : on ? `${on} of ${all.length} fields` : 'Its result only; open it to pick fields';
+      const row = `search row (${rowFields} fields)`;
+      summary.textContent = !ticked.has(stage.id) ? `${groups.length} groups, ${rowFields + all.length} fields` : on === all.length ? `Everything: ${row} and all ${all.length} detail fields` : on ? `Its ${row} and ${on} of ${all.length} detail fields` : stage.always ? `Always, first: its ${row}. Open it to read the notice too` : `Its ${row} only`;
     });
     stageBox.addEventListener('change', () => {
-      if (stageBox.checked) ticked.add(stage.id);
-      else {
+      // D85: a stage ticked takes all its fields; untick what isn't wanted.
+      if (stageBox.checked) {
+        ticked.add(stage.id);
+        for (const f of all) chosen.add(f.id);
+      } else {
         ticked.delete(stage.id);
         for (const f of all) chosen.delete(f.id);
       }
       refresh();
     });
+    const later = [stage.skipWhen && `Not checked for tenders whose Status is ${stage.skipWhen.label}`, stage.needsFound && `nor where ${section.stages.find((s) => s.id === stage.needsFound)?.name ?? stage.needsFound} found none`].filter(Boolean);
     const body = h('div', { class: 'stage-body', hidden: true, id: `stage-${stage.id}` },
       stage.from && h('p', { class: 'hint' }, `Found through the notice, so the Tender stage's notice is read too.`),
+      later.length > 0 && h('p', { class: 'hint' }, `${later.join(', ')}: none can exist yet.`),
       ...groupBlocks);
     return h('div', { class: 'stage-group', 'data-stage-block': stage.id },
       h('div', { class: 'cluster-head' }, fold(`Show the groups of ${stage.name}`, body), h('label', { class: 'cluster stage' }, stageBox, h('span', {}, h('b', {}, stage.name), summary))),
@@ -158,7 +177,7 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
       h('h3', { class: 'plan-h' }, section.input.plural),
       input, countLine, badLine,
       h('h3', { class: 'plan-h' }, 'Stages'),
-      h('p', { class: 'hint' }, 'Tick a stage, then open it to choose its fields. A stage with no field ticked gives its result only: Found, Not found and so on.'),
+      h('p', { class: 'hint' }, 'Run stage by stage: Tender for every ID first, then APP, Contract and Experience. A ticked stage takes all its fields; open it to untick what you don\'t need. Its search row is always kept.'),
       ...stageBlocks),
     h('footer', { class: 'plan-end' }, reasons, box, agreeLine,
       h('div', { class: 'plan-foot' },

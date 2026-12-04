@@ -189,7 +189,11 @@ export function renderRun(run, actions, flowName) {
   } else if (run.lookup) {
     // M15: how many IDs are done, and what each ticked stage has found so far.
     const { cfg, tally, done, total } = run.lookup;
-    numbers.push([`${cfg.inputPlural} traced`, `${n(done)} of ${n(total)}`]);
+    // D85: stage by stage, so the stage under way and how far it has got.
+    const pass = run.lookup.pass ?? 0;
+    const now = cfg.stages.find((s) => s.id === cfg.order[pass]);
+    if (now && run.phase !== 'done' && run.status !== 'finished' && run.status !== 'stopped') numbers.push(['Stage now', `${now.name}, ${pass + 1} of ${cfg.order.length}: ${n((run.lookup.cursor ?? -1) + 1)} of ${n(total)} done`]);
+    numbers.push([`${cfg.inputPlural} through every stage`, `${n(done)} of ${n(total)}`]);
     for (const stage of cfg.stages.filter((s) => s.ticked)) {
       const counts = Object.entries(tally[stage.id] ?? {}).sort((a, b) => b[1] - a[1]).map(([result, c]) => `${resultText(stage.id, result)} ${n(c)}`);
       if (counts.length) numbers.push([stage.name, counts.join(' · ')]);

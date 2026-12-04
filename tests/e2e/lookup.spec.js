@@ -71,20 +71,23 @@ test('logged out, from any e-GP page: paste, tick, trace, and a file with one ro
     await t.panel.locator('#lookup-ids').fill('7100001 7100002\n7100003, 7100004;7100005 7100006 7100003 abc 7100008');
     await expect(t.panel.locator('#lookup-count')).toHaveText('7 Tender IDs; 1 repeat left out.');
     await expect(t.panel.locator('#lookup-bad')).toHaveText('Not Tender IDs, left out: abc.');
-    await expect(t.panel.locator('#lookup-reasons')).toContainText('Tick at least one stage');
 
-    // Stages and fields: a field ticked ticks its stage (D57).
-    await t.panel.locator('input[data-stage="tender"]').check();
+    // D85: Tender always runs, and every stage's search row is always kept.
+    await expect(t.panel.locator('input[data-stage="tender"]')).toBeChecked();
+    await expect(t.panel.locator('input[data-stage="tender"]')).toBeDisabled();
     await openStage(t, 'Tender');
-    await group(t, 'tender.list').check();
+    await expect(group(t, 'tender.list')).toBeChecked();
+    await expect(group(t, 'tender.list')).toBeDisabled();
+    // A field ticked ticks its stage (D57).
     await openStage(t, 'APP');
     await group(t, `app.${firstCluster('app_info')}`).check();
     await expect(t.panel.locator('input[data-stage="app"]')).toBeChecked();
+    // A stage ticked takes all its fields (D85).
+    await t.panel.locator('input[data-stage="contract"]').check();
     await openStage(t, 'Contract');
-    await group(t, 'contract.list').check();
+    for (const c of profile.flows.contract_info.detail.clusters) await expect(group(t, `contract.${c.id}`)).toBeChecked();
+    await expect(t.panel.locator('[data-stage-block="contract"]')).toContainText('Not checked for tenders whose Status is Live (Amendment/Corrigendum issued included), Being processed, Cancelled or Re-Tendered');
     await t.panel.locator('input[data-stage="experience"]').check();
-    await openStage(t, 'Experience');
-    await group(t, `experience.${firstCluster('experience_info')}`).check();
     await expect(t.panel.locator('#lookup-start')).toBeEnabled();
     await expect(t.panel.locator('#lookup-estimate')).toContainText('requests for each Tender ID');
 
@@ -99,10 +102,16 @@ test('logged out, from any e-GP page: paste, tick, trace, and a file with one ro
     const rows = Object.fromEntries(file.data.map((r) => [String(r['Tender ID']), r]));
     expect(file.data.map((r) => String(r['Tender ID']))).toEqual(['7100001', '7100002', '7100003', '7100004', '7100005', '7100006', '7100008']);
     const results = (id) => ['APP', 'Tender', 'Contract', 'Experience'].map((s) => rows[id][`${s}: result`]);
-    expect(results('7100001')).toEqual(['Found', 'Found', 'None yet', 'None']);
+    // D85: a Live tender can't have a contract yet, so neither eContract nor eExperience is asked.
+    expect(results('7100001')).toEqual(['Found', 'Found', 'Not checked: Live', 'Not checked: Live']);
+    expect(rows['7100001']['Tender: Status']).toBe('Live');
     expect(results('7100003')).toEqual(['Found', 'Found', 'Found', 'Found']);
-    expect(results('7100005')).toEqual(['Not reached', 'Refused by the portal', 'None yet', 'None']);
-    expect(results('7100006')).toEqual(['Not reached', 'Not listed when logged out', 'None yet', 'None']);
+    expect(results('7100005')).toEqual(['Not reached', 'Refused by the portal', 'Not checked: Being processed', 'Not checked: Being processed']);
+    // Not listed: the Status isn't known, so eContract is asked; it has none, so eExperience isn't.
+    expect(results('7100006')).toEqual(['Not reached', 'Not listed when logged out', 'None yet', 'Not checked: no contract']);
+    // eContract searched for 5 of the 7 (not the Live one nor the Being processed one); eExperience for the 4 with a contract.
+    const searches = (flowId) => t.portal.state.requests.filter((r) => r.path === profile.flows[flowId].list.request.url).length;
+    expect([searches('tender_info'), searches('contract_info'), searches('experience_info')]).toEqual([7, 5, 4]);
     // An LTM tender logged out: no notice, so no APP; its contract is still found (insight 56, D82).
     expect(results('7100008')).toEqual(['Not reached', 'Not listed when logged out', 'Found', 'None']);
     expect(rows['7100004']['Contract: how many']).toBe(2);
@@ -127,7 +136,6 @@ test('logged in, from a report page: the entry is there too, and an LTM tender i
     await expect(t.panel.locator('#sheet')).not.toContainText("LTM tenders aren't listed");
     await t.panel.locator('#lookup-ids').fill('7100008');
     await t.panel.locator('input[data-stage="app"]').check();
-    await t.panel.locator('input[data-stage="tender"]').check();
     await t.panel.locator('#lookup-start').click();
     await expect(t.panel.locator('#run-state')).toHaveText('Finished', { timeout: 30000 });
     const file = await downloaded(t);

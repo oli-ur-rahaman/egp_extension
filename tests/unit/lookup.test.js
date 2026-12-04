@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createEngine, TabGone } from '../../src/background/engine.js';
-import { estimateLookup, fieldValue, lookupConfig, nextStep, packageMatches, parseIds, resultText, stageGroups } from '../../src/shared/lookup.js';
+import { estimateLookup, fieldValue, lookupConfig, nextStep, packageMatches, parseIds, resultText, skipReason, stageGroups } from '../../src/shared/lookup.js';
 import { buildProfile } from '../../src/shared/profile.js';
 
 const profile = JSON.parse(readFileSync(new URL('../../profiles/eprocure.gov.bd.json', import.meta.url), 'utf8'));
@@ -42,6 +42,11 @@ describe('the profile\'s lookup section', () => {
     broken.lookup.stages[0].from.field = 'no_such_field';
     expect(() => buildProfile({ shipped: broken, schema })).toThrow(/no_such_field/);
   });
+  it('a stage skipped by a value the other stage\'s search row doesn\'t have: refused at load (D85)', () => {
+    const broken = structuredClone(profile);
+    broken.lookup.stages.find((s) => s.id === 'contract').skipWhen.listKey = 'no_such_key';
+    expect(() => buildProfile({ shipped: broken, schema })).toThrow(/no_such_key/);
+  });
   it('offers the search row first, then the detail page\'s groups (D57)', () => {
     const groups = stageGroups(profile, profile.lookup.stages.find((s) => s.id === 'contract'));
     expect(groups[0].kind).toBe('list');
@@ -51,20 +56,55 @@ describe('the profile\'s lookup section', () => {
 });
 
 describe('which stages run', () => {
-  it('ticking APP alone still reads the notice, which says which APP, but only APP goes in the file', () => {
+  it('Tender always runs first and is always in the file; ticking APP also reads the notice, which says which APP (D85)', () => {
     const cfg = lookupConfig(profile, { ticked: ['app'], chosen: [] }, base);
     expect(cfg.order).toEqual(['tender', 'app']);
-    expect(cfg.stages.find((s) => s.id === 'tender')).toMatchObject({ detail: true, ticked: false });
+    expect(cfg.stages.find((s) => s.id === 'tender')).toMatchObject({ detail: true, ticked: true });
     expect(cfg.stages.find((s) => s.id === 'app')).toMatchObject({ detail: false, ticked: true });
+    expect(lookupConfig(profile, { ticked: [], chosen: [] }, base).order).toEqual(['tender']);
+  });
+  it('a ticked stage keeps its whole search row; a field of a stage not ticked is dropped (D85)', () => {
+    const cfg = lookupConfig(profile, { ticked: ['contract'], chosen: ['experience.detail.company_name'] }, base);
+    const rowOf = (id) => stageGroups(profile, profile.lookup.stages.find((s) => s.id === id))[0].fields.map((f) => f.id);
+    expect(cfg.chosen).toEqual([...rowOf('tender'), ...rowOf('contract')]);
+    expect(cfg.order).toEqual(['tender', 'contract']);
   });
   it('a stage opens its detail pages only when one of its detail fields is ticked', () => {
     const cfg = lookupConfig(profile, { ticked: ['contract', 'experience'], chosen: ['contract.list.contract_award_to', 'experience.detail.company_name'] }, base);
-    expect(cfg.order).toEqual(['contract', 'experience']);
-    expect(cfg.stages.map((s) => [s.id, s.detail])).toEqual([['contract', false], ['experience', true]]);
+    expect(cfg.order).toEqual(['tender', 'contract', 'experience']);
+    expect(cfg.stages.map((s) => [s.id, s.detail])).toEqual([['tender', false], ['contract', false], ['experience', true]]);
   });
   it('a search sends the flow\'s blank form with only the ID filled in (insight 96)', () => {
     const cfg = lookupConfig(profile, { ticked: ['tender'], chosen: [] }, base);
     expect(nextStep({ key: '1350507', lk: {} }, cfg)).toMatchObject({ stage: 'tender', kind: 'list', page: 1, fields: { blank: 'tender', [TENDER]: '1350507' } });
+  });
+});
+
+describe('leaving a stage out by the tender\'s Status (D85, the owner)', () => {
+  const cfg = lookupConfig(profile, { ticked: ALL, chosen: [] }, base);
+  const stage = (id) => cfg.stages.find((s) => s.id === id);
+  const withStatus = (status) => ({ key: '1', lk: { tender: { done: true, result: 'found', records: [{ list: { status } }] } } });
+  it('Live, Being processed, Cancelled and Re-Tendered: no contract can exist yet, so Contract and Experience are not checked', () => {
+    for (const status of ['Live', 'Amendment/Corrigendum issued : 1', 'Being processed', 'Cancelled', 'Re-Tendered', '  live ']) {
+      expect(skipReason(withStatus(status), cfg, stage('contract'))).toBe(status.trim());
+      expect(skipReason(withStatus(status), cfg, stage('experience'))).toBe(status.trim());
+    }
+    expect(nextStep(withStatus('Live'), cfg, 'contract')).toEqual({ stage: 'contract', kind: 'settle', result: 'skipped', why: 'Live' });
+    expect(resultText('contract', 'skipped', 'Live')).toBe('Not checked: Live');
+  });
+  it('any other Status, or none known (not listed), is searched', () => {
+    for (const status of ['Contract Awarded', 'Rejected', '']) expect(skipReason(withStatus(status), cfg, stage('contract'))).toBeNull();
+    expect(skipReason({ key: '1', lk: { tender: { done: true, result: 'hidden', records: [] } } }, cfg, stage('contract'))).toBeNull();
+  });
+  it('Experience is not checked where Contract found none', () => {
+    const row = withStatus('Contract Awarded');
+    row.lk.contract = { done: true, result: 'none', records: [] };
+    expect(skipReason(row, cfg, stage('experience'))).toBe('no contract');
+    row.lk.contract.result = 'found';
+    expect(skipReason(row, cfg, stage('experience'))).toBeNull();
+  });
+  it('Tender is never left out', () => {
+    expect(skipReason(withStatus('Live'), cfg, stage('tender'))).toBeNull();
   });
 });
 
@@ -88,13 +128,14 @@ function scriptedPortal({ loggedIn = true } = {}) {
     1007: { app: '507', pkg: 'WD-12' },
   };
   const ltm = new Set(['1008']);
+  const statuses = { 1001: 'Live', 1005: 'Being processed' };
   const contracts = { 1002: ['c1002'], 1003: ['c1003'], 1004: ['c1004a', 'c1004b'], 1008: ['c1008'] };
   const experience = { 1003: ['e1003'] };
   const rowsOf = (flowId, fields) => {
     if (flowId === 'tender_info') {
       const id = fields[TENDER];
       if (id === '1006' || (ltm.has(id) && !loggedIn)) return [];
-      return [{ key: id, values: { tender_id: id, status: 'Live' }, open: { id } }];
+      return [{ key: id, values: { tender_id: id, status: statuses[id] ?? 'Contract Awarded' }, open: { id } }];
     }
     if (flowId === 'app_info') {
       const app = fields[APP];
@@ -142,6 +183,7 @@ function memoryStore() {
       for (const r of list) if (!rows.has(`${id}|${r.key}`)) rows.set(`${id}|${r.key}`, structuredClone({ ...r, runId: id, seq: seq++ }));
     },
     nextPending: async (id) => structuredClone(of(id).find((r) => r.pending === 1)),
+    nextPendingAfter: async (id, seq) => structuredClone(of(id).find((r) => r.pending === 1 && r.seq > seq)),
     updateRow: async (id, key, change) => { rows.set(`${id}|${key}`, structuredClone({ ...rows.get(`${id}|${key}`), ...change })); },
     allRows: async (id) => structuredClone(of(id)),
   };
@@ -169,22 +211,44 @@ async function lookup(ids, { ticked = ALL, chosen = everyDetail, loggedIn = true
 }
 
 describe('a tender at every stage of its life (M15-AT2)', () => {
-  it('each stage says Found, None, Refused or Not reached, and nothing is left guessing', async () => {
+  it('each stage says Found, None, Refused, Not reached or Not checked, and nothing is left guessing', async () => {
     const { run, rows, result } = await lookup(['1001', '1002', '1003', '1004', '1005', '1006']);
     expect(run.status).toBe('finished');
     expect(run.lookup).toMatchObject({ total: 6, done: 6 });
-    expect(['app', 'tender', 'contract', 'experience'].map((s) => result('1001', s))).toEqual(['found', 'found', 'none', 'none']);
+    // 1001 is Live: no contract can exist yet, so neither is looked for (D85).
+    expect(['app', 'tender', 'contract', 'experience'].map((s) => result('1001', s))).toEqual(['found', 'found', 'skipped', 'skipped']);
+    expect(rows['1001'].lk.contract.why).toBe('Live');
+    expect(['app', 'tender', 'contract', 'experience'].map((s) => result('1002', s))).toEqual(['found', 'found', 'found', 'none']);
     expect(['app', 'tender', 'contract', 'experience'].map((s) => result('1003', s))).toEqual(['found', 'found', 'found', 'found']);
     expect(result('1004', 'contract')).toBe('found');
     expect(rows['1004'].lk.contract.records.map((r) => r.key)).toEqual(['c1004a', 'c1004b']);
     expect(fieldValue(rows['1004'], 'contract.list.contract_award_to')).toBe('firm c1004a\nfirm c1004b');
-    // A notice the portal refuses: the APP can't be known.
-    expect([result('1005', 'tender'), result('1005', 'app'), result('1005', 'contract')]).toEqual(['refused', 'notReached', 'none']);
-    expect(['app', 'tender', 'contract', 'experience'].map((s) => result('1006', s))).toEqual(['notReached', 'none', 'none', 'none']);
+    // A notice the portal refuses: the APP can't be known. Its list Status (Being processed) still leaves Contract out.
+    expect([result('1005', 'tender'), result('1005', 'app'), result('1005', 'contract')]).toEqual(['refused', 'notReached', 'skipped']);
+    // Not found: Status unknown, so Contract is searched; it found none, so Experience isn't.
+    expect(['app', 'tender', 'contract', 'experience'].map((s) => result('1006', s))).toEqual(['notReached', 'none', 'none', 'skipped']);
+    expect(rows['1006'].lk.experience.why).toBe('no contract');
+    expect(run.lookup.tally.contract).toEqual({ skipped: 2, found: 3, none: 1 });
     expect(rows['1002'].lk.app.records[0].key).toBe('k1002');
     expect(run.lookup.tally.tender).toEqual({ found: 4, refused: 1, none: 1 });
     expect(run.log.at(-1).text).toMatch(/^Finished: 6 of 6 Tender IDs traced/);
     expect(run.log.some((e) => e.text === 'Tender ID 1003: APP found, Tender found, Contract found, Experience found.')).toBe(true);
+    expect(run.log.some((e) => e.text === 'Tender ID 1001: APP found, Tender found, Contract not checked: Live, Experience not checked: Live.')).toBe(true);
+  });
+
+  it('stage by stage: every ID through Tender before any goes to APP, then Contract, then Experience (D85)', async () => {
+    const { transport, run } = await lookup(['1002', '1003'], { chosen: [] });
+    const stageOf = (call) => ({ tender_info: 'tender', app_info: 'app', contract_info: 'contract', experience_info: 'experience' })[call.split(' ')[0]];
+    const stages = transport.calls.map(stageOf);
+    expect(stages.filter((s, i) => s !== stages[i - 1])).toEqual(['tender', 'app', 'contract', 'experience']);
+    // Tender: each ID's search, then its notice (APP needs it), before the next ID.
+    expect(transport.calls.slice(0, 4).map((c) => c.split(' ').slice(0, 2).join(' '))).toEqual(['tender_info list', 'tender_info detail', 'tender_info list', 'tender_info detail']);
+    expect(run.log.filter((e) => / stage, for all 2 Tender IDs\.$/.test(e.text)).map((e) => e.text.split(' ')[0])).toEqual(['Tender', 'APP', 'Contract', 'Experience']);
+  });
+
+  it('a Live tender asks nothing of eContract or eExperience (D85)', async () => {
+    const { transport } = await lookup(['1001'], { chosen: [] });
+    expect(transport.calls.some((c) => c.startsWith('contract_info') || c.startsWith('experience_info'))).toBe(false);
   });
 
   it('a 150-package APP is read to its last page, and the look-alike number isn\'t taken', async () => {
@@ -193,13 +257,15 @@ describe('a tender at every stage of its life (M15-AT2)', () => {
     expect(transport.calls.filter((c) => c.startsWith('app_info list'))).toHaveLength(2);
   });
 
-  it('asks only what was ticked: Contract with list fields only makes one request per tender', async () => {
-    const { transport, rows } = await lookup(['1002', '1003'], { ticked: ['contract'], chosen: ['contract.list.contract_award_to'] });
+  it('asks only what was ticked: Contract with no detail field is one search per stage, no detail page', async () => {
+    const { transport, rows } = await lookup(['1002', '1003'], { ticked: ['contract'], chosen: [] });
     expect(transport.calls).toEqual([
+      `tender_info list ${JSON.stringify({ blank: 'tender', [TENDER]: '1002' })} p1`,
+      `tender_info list ${JSON.stringify({ blank: 'tender', [TENDER]: '1003' })} p1`,
       `contract_info list ${JSON.stringify({ blank: 'contract', [CONTRACT]: '1002' })} p1`,
       `contract_info list ${JSON.stringify({ blank: 'contract', [CONTRACT]: '1003' })} p1`,
     ]);
-    expect(rows['1002'].lk.tender).toBeUndefined();
+    expect(rows['1002'].lk.tender.result).toBe('found');
   });
 });
 

@@ -64,6 +64,8 @@ For each flow and filter value, it shows the pages logged out and logged in, and
 | 25 | 2026-12-04 05:09 | home | logged in (owner) | Same 3 APPs, route a3 only (quick search request by the work's name) | 32 | **FINISHED** | 0 of 3, even with the exact title. The tender's title equals the package description in 3 of 3 |
 | 26 | 2026-12-04 05:13 | home | logged in (owner) | Same 3 APPs, route d only (D61: Flow 2, PWD, the package's office, publishing date ±120 days around its expected advertisement date) | 24 | **FINISHED** | **3 of 3 found:** exactly 1 row with the package's title each time, and it was the known tender; 26, 117 and 27 rows, 1–2 pages of 100. One answer took 15 s |
 
+| 27 | 2026-12-05 04:34–04:42 | home | logged out | **Owner's own run** of Lookup by Tender ID (v0.14.0) in their everyday Chrome: 12 live Tender IDs, all four stages ticked, no field ticked. Read afterwards from a copy of the extension's saved run, opened in a test browser; the portal wasn't touched | 50 | **Stopped by the owner** after one network failure on the 10th ID (the tool was retrying) | 9 of 12 traced: Tender and APP found for all 9, Contract and Experience none (all live). The file had only result words, as no field was ticked: the owner's "no result". The slow-down tripled the waits over answers of 0.05–0.1 s: 8 min for 9 IDs. Led to D85 (v0.14.1) |
+
 **Deviation from the study plan:** the plan said at most 900 requests in a run. Each run holds to that, but runs 1–4 together came to 1,029, because of the tool fault.
 
 **Total, runs 1–10:** about 2,740 requests. **Runs 23–26 (M15 study):** 144 requests.

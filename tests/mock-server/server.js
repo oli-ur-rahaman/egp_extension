@@ -57,12 +57,12 @@ function buildRows(flowId, wanted) {
  * Built from the saved rows and pages, with their own IDs swapped for these.
  */
 export const LOOKUP_WORLD = [
-  { tender: '7100001', app: '8100001', pkg: 'LK/2026/001', contracts: 0, records: 0 },
-  { tender: '7100002', app: '8100002', pkg: 'LK/2026/002', contracts: 1, records: 0 },
-  { tender: '7100003', app: '8100003', pkg: 'LK/2026/003', contracts: 1, records: 1 },
-  { tender: '7100004', app: '8100004', pkg: 'LK/2026/004', contracts: 2, records: 0 },
-  { tender: '7100005', app: '8100005', pkg: 'LK/2026/005', contracts: 0, records: 0, refused: true },
-  { tender: '7100008', app: '8100008', pkg: 'LK/2026/008', contracts: 1, records: 0, ltm: true },
+  { tender: '7100001', app: '8100001', pkg: 'LK/2026/001', contracts: 0, records: 0, status: 'Live' },
+  { tender: '7100002', app: '8100002', pkg: 'LK/2026/002', contracts: 1, records: 0, status: 'Contract Awarded' },
+  { tender: '7100003', app: '8100003', pkg: 'LK/2026/003', contracts: 1, records: 1, status: 'Contract Awarded' },
+  { tender: '7100004', app: '8100004', pkg: 'LK/2026/004', contracts: 2, records: 0, status: 'Contract Awarded' },
+  { tender: '7100005', app: '8100005', pkg: 'LK/2026/005', contracts: 0, records: 0, refused: true, status: 'Being processed' },
+  { tender: '7100008', app: '8100008', pkg: 'LK/2026/008', contracts: 1, records: 0, ltm: true, status: 'Contract Awarded' },
 ];
 
 const swap = (html, pairs) => pairs.reduce((out, [from, to]) => (from ? out.split(from).join(to) : out), html);
@@ -92,7 +92,8 @@ function lookupWorld() {
     return {
       ...w,
       ids: id,
-      tenderRow: swap(t2.html, [[t2.values.tender_id, w.tender]]),
+      // The template's Status (shown once in the row) becomes this tender's (D85).
+      tenderRow: swap(t2.html, [[t2.values.tender_id, w.tender], [t2.values.status, w.status]]),
       notice: swap(noticeHtml, [[notice.app_id, w.app], [noticePkg, w.pkg], [notice.tender_id_detail, w.tender]]),
       appRows: [
         swap(t3.html, [[t3.values.app_id, w.app], [t3.values.package_id, id.decoy], [t3.values.package_no, `${w.pkg.slice(0, -1)}`]]),

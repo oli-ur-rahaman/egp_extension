@@ -44,6 +44,11 @@ export function createStore() {
       const range = IDBKeyRange.bound([runId, 1], [runId, 1, []]);
       return (await db()).getFromIndex('rows', 'pending', range);
     },
+    /** M15, D85: the next waiting row after row number `seq`, so a lookup can go through all rows once per stage. */
+    nextPendingAfter: async (runId, seq) => {
+      const range = IDBKeyRange.bound([runId, 1, seq], [runId, 1, []], true);
+      return (await db()).getFromIndex('rows', 'pending', range);
+    },
     saveDetail: async (runId, key, change) => {
       const tx = (await db()).transaction('rows', 'readwrite');
       const row = await tx.store.get([runId, key]);

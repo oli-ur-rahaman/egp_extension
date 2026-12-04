@@ -182,6 +182,7 @@ describe('the lookup world (M15)', () => {
   it('links a tender across the four lists, as the portal does', async () => {
     const t = await listOf('tender_info', { [field('tender_info', 'tender_id')]: '7100003' });
     expect(t.rows.map((r) => r.values.tender_id)).toEqual(['7100003']);
+    expect(t.rows[0].values.status).toBe('Contract Awarded');
     const notice = await detailOf('tender_info', t.rows[0].open);
     expect(notice.app_id).toBe('8100003');
     expect(notice.package.startsWith('LK/2026/003 ')).toBe(true);

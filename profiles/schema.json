@@ -61,7 +61,15 @@
               "rowKey": { "type": "string" },
               "many": { "type": "boolean" },
               "hiddenLoggedOut": { "type": "boolean" },
+              "always": { "type": "boolean" },
+              "needsFound": { "type": "string" },
               "note": { "type": "string" },
+              "skipWhen": {
+                "type": "object",
+                "required": ["stage", "listKey", "pattern", "label"],
+                "additionalProperties": false,
+                "properties": { "stage": { "type": "string" }, "listKey": { "type": "string" }, "pattern": { "type": "string" }, "label": { "type": "string" } }
+              },
               "from": {
                 "type": "object",
                 "required": ["stage", "field"],
@@ -132,7 +140,8 @@
                 "lastAnswers": { "type": "integer", "minimum": 1, "description": "answers whose median is the speed now" },
                 "slowAt": { "type": "number", "minimum": 1, "description": "slow down when the speed now is this many times the normal" },
                 "normalAt": { "type": "number", "minimum": 1, "description": "back to normal pace at or below this many times the normal" },
-                "maxFactor": { "type": "number", "minimum": 1, "description": "the gap between requests grows at most this many times" }
+                "maxFactor": { "type": "number", "minimum": 1, "description": "the gap between requests grows at most this many times" },
+                "floorMs": { "type": "number", "minimum": 0, "description": "D85: answers faster than this count as this fast, so 0.05 s becoming 0.1 s is not slow" }
               }
             }
           }
