@@ -2,6 +2,7 @@
 // M9, M10: gives collected text its types, and lays out the workbook as agreed in docs/samples (D24-D26): About this grab, then Data.
 
 import { colName } from './xlsx-writer.js';
+import { fieldValue, resultText, stageGroups } from './lookup.js';
 
 const FILL = { filter: '548235', list: '1F3864', detail: '2E75B6', source: '7F7F7F', head: '1F3864', key: 'DDEBF7' };
 const FORMAT = { datetime: 'dd-mmm-yyyy hh:mm', date: 'dd-mmm-yyyy', id: '@', number: '#,##0', money: '#,##0.000', moneyWithCurrency: '#,##0.000', percent: '0.000' };
@@ -368,4 +369,111 @@ export function buildWorkbook({ flow, run, rows, toolVersion, profileVersion, si
 export function fileName(_flow, _run, _flowId, extension = 'xls', now = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
   return `PDMS_${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}_${p(now.getHours())}-${p(now.getMinutes())}-${p(now.getSeconds())}.${extension}`;
+}
+
+/** M15: each stage's columns have their own colour, in the order of a tender's life. */
+const STAGE_FILL = { app: '7030A0', tender: '1F3864', contract: '2E75B6', experience: '548235' };
+
+/** The lookup file's Data columns: the ID, then for each ticked stage its result, count and the fields ticked (D62). */
+export function lookupColumns(profile, run) {
+  const { cfg } = run.lookup;
+  const columns = [{ fill: FILL.head, header: cfg.inputName, type: 'id', width: 13, value: (row) => row.key }];
+  for (const stage of cfg.stages.filter((s) => s.ticked)) {
+    const fill = STAGE_FILL[stage.id] ?? FILL.list;
+    const section = profile.lookup.stages.find((s) => s.id === stage.id);
+    columns.push({ fill, header: `${stage.name}: result`, type: 'text', width: 14, value: (row) => resultText(stage.id, row.lk?.[stage.id]?.result) });
+    if (stage.many) columns.push({ fill, header: `${stage.name}: how many`, type: 'number', width: 9, value: (row) => (row.lk?.[stage.id]?.done ? String(row.lk[stage.id].records?.length ?? 0) : '') });
+    for (const group of stageGroups(profile, section)) {
+      for (const f of group.fields.filter((x) => cfg.chosen.includes(x.id))) {
+        const type = f.type === 'moneyWithCurrency' ? f.type : f.type ?? 'text';
+        columns.push({ fill, header: `${stage.name}: ${f.header.replace(/^Older: /, '')}`, type, width: WIDTH[type] ?? 22, value: (row) => fieldValue(row, f.id) });
+      }
+    }
+  }
+  columns.push({ fill: FILL.source, header: 'Grabbed at', type: 'datetime', width: 17, value: () => run.grabbedText });
+  columns.push({ fill: FILL.source, header: 'Login state', type: 'text', width: 12, value: () => (run.loggedIn ? 'Logged in' : 'Logged out') });
+  return columns;
+}
+
+/**
+ * M15 Lookup by ID (D62): About, then Data with one row per ID in the order pasted, a column group per stage.
+ * @returns {import('./xlsx-writer.js').Sheet[]}
+ */
+export function buildLookupWorkbook({ profile, run, rows, toolVersion, profileVersion, siteHost }) {
+  const { cfg, tally } = run.lookup;
+  const finished = run.finishedAt ?? Date.now();
+  const columns = lookupColumns(profile, { ...run, grabbedText: dateText(finished) });
+  const box = { border: true, v: 'top', wrap: true };
+  const dataRows = [columns.map((c) => ({ v: c.header, s: { bold: true, color: 'FFFFFF', fill: c.fill, border: true, wrap: true, h: 'center', v: 'center' } }))];
+  for (const row of rows) {
+    dataRows.push(columns.map((c) => {
+      const v = typed(c.type, c.value(row));
+      const format = FORMAT[c.type];
+      return { v, s: { ...box, ...(format && (typeof v === 'number' || c.type === 'id') ? { format } : {}) } };
+    }));
+  }
+  const data = { name: 'Data', widths: columns.map((c) => c.width), rows: dataRows, heights: { 0: 48 }, freeze: true, filter: `A1:${colName(columns.length - 1)}${Math.max(dataRows.length, 1)}` };
+
+  const about = [];
+  const merges = [];
+  const heights = {};
+  const title = (text, size = 11) => {
+    const r = about.length;
+    about.push([{ v: text, s: { bold: true, size, color: 'FFFFFF', fill: FILL.head } }, { s: { fill: FILL.head } }, { s: { fill: FILL.head } }, { s: { fill: FILL.head } }]);
+    merges.push(`A${r + 1}:D${r + 1}`);
+  };
+  const gap = () => about.push([]);
+  const kv = (k, v, format) => about.push([
+    { v: k, s: { bold: true, fill: FILL.key, border: true, wrap: true, v: 'top' } },
+    { v, s: { border: true, wrap: true, v: 'top', h: 'left', ...(format ? { format } : {}) } },
+  ]);
+  const para = (text, height = 30) => {
+    const r = about.length;
+    about.push([{ v: text, s: { wrap: true, v: 'top' } }]);
+    merges.push(`A${r + 1}:D${r + 1}`);
+    heights[r] = height;
+  };
+  const ticked = cfg.stages.filter((s) => s.ticked);
+  const complete = run.status === 'finished' && run.lookup.done === run.lookup.total && !run.stats.detailFailed;
+
+  title(`Lookup by ${cfg.inputName}`, 14);
+  gap();
+  title('What was done');
+  para(`Took each ${cfg.inputName} you gave and looked for it at each stage you ticked (${ticked.map((s) => s.name).join(', ')}), with only the ID filled in. A stage's detail page was opened where one of its fields was ticked, or where a later stage needed it: the notice gives the APP, whose package is matched by Package No. One row per ${cfg.inputName}, in the order you gave them.`, 58);
+  gap();
+  title('The grab');
+  kv('Portal', `e-GP Bangladesh, ${siteHost.replace(/^www\./, '')}`);
+  kv('Started', dateText(run.startedAt));
+  kv('Finished', run.finishedAt ? dateText(run.finishedAt) : 'Not finished');
+  kv('Time taken', lasted(finished - run.startedAt));
+  kv('Login state', run.loggedIn ? 'Logged in' : "Logged out. LTM tenders aren't listed on the eTender page and their notices don't open when logged out; their contracts and experience records still are.");
+  kv('Interruptions', run.interruptions.length ? `${run.interruptions.length}, each resumed. No data lost.` : 'None');
+  kv('Tool / rules version', `Procurement Data Management System (PDMS) ${toolVersion} / site rules ${profileVersion}`);
+  gap();
+  title(`${cfg.inputPlural} you gave`);
+  kv(`${cfg.inputPlural} traced`, `${run.lookup.done.toLocaleString('en-US')} of ${run.lookup.total.toLocaleString('en-US')}`);
+  if (run.lookup.repeats) kv('Repeats left out', run.lookup.repeats, FORMAT.number);
+  if (run.lookup.bad?.length) kv('Not IDs, left out', run.lookup.bad.join(', '));
+  gap();
+  title('Stages and fields you chose');
+  for (const stage of ticked) {
+    const section = profile.lookup.stages.find((s) => s.id === stage.id);
+    const fields = stageGroups(profile, section).flatMap((g) => g.fields).filter((f) => cfg.chosen.includes(f.id));
+    kv(stage.name, fields.length ? fields.map((f) => f.header.replace(/^Older: /, '')).join(', ') : 'The result only');
+  }
+  gap();
+  title('Is it complete?');
+  for (const stage of ticked) {
+    const counts = Object.entries(tally[stage.id] ?? {}).sort((a, b) => b[1] - a[1]).map(([result, n]) => `${resultText(stage.id, result)} ${n.toLocaleString('en-US')}`);
+    kv(stage.name, counts.join(' · ') || 'Nothing yet');
+  }
+  kv('Detail pages read / refused by portal / failed', `${run.stats.detailDone} / ${run.stats.refused} / ${run.stats.detailFailed}`);
+  if (run.unknownLabels.length) kv('Labels on the portal the tool does not know yet', run.unknownLabels.join('; '));
+  kv('Verdict', complete ? 'Complete' : run.status === 'finished' ? `Every ID traced, but ${run.stats.detailFailed} detail pages couldn't be read. Their stage says so.` : `Partial: ${run.lookup.done} of ${run.lookup.total} traced. This file holds what was collected.`);
+  gap();
+  title('Good to know about this file');
+  para("Each stage starts with its result: Found; Not found, None yet or None when the portal has nothing for that ID; Not listed when logged out; Refused by the portal; Not reached when an earlier stage didn't give what this one needs (the APP comes from the notice).", 44);
+  para('A tender with several contracts or records keeps them all: one per line in the same cell, in the same order across that stage\'s columns, and "how many" counts them.', 30);
+  para('Headers are coloured by stage: purple APP, dark blue Tender, blue Contract, green Experience, grey source. IDs are text, so leading zeros survive.', 30);
+  return [{ name: 'About this grab', widths: [34, 58, 16, 18], rows: about, merges, heights, hideGrid: true }, data];
 }

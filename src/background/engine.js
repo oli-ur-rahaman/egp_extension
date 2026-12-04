@@ -52,6 +52,8 @@ function mergeLog(mine = [], theirs = [], since = 0) {
   return [...theirs, ...mine.filter((e) => e.at >= since && !seen.has(`${e.at}|${e.text}`))].sort((a, b) => a.at - b.at);
 }
 
+import { applyDetail, applyList, nextStep, rowSummary, settle } from '../shared/lookup.js';
+
 export class TabGone extends Error {}
 export class NetworkError extends Error {}
 
@@ -132,9 +134,9 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
     run.reason = null;
     run.stats.rows = await store.countRows(run.id);
     const st = run.stats;
-    const parts = [plural(st.rows, 'row')];
+    const parts = run.lookup ? [`${count(run.lookup.done)} of ${count(run.lookup.total)} ${run.lookup.cfg.inputPlural} traced`] : [plural(st.rows, 'row')];
     if (run.offices) parts.push(`${count(run.officeIndex)} of ${plural(run.offices.length, 'report')} read`);
-    if (run.clusters.length) parts.push(`${count(st.detailDone)} detail ${st.detailDone === 1 ? 'page' : 'pages'} read`);
+    if (run.clusters.length || run.lookup) parts.push(`${count(st.detailDone)} detail ${st.detailDone === 1 ? 'page' : 'pages'} read`);
     if (st.detailFailed) parts.push(`${count(st.detailFailed)} couldn't be read`);
     if (st.refused) parts.push(`${count(st.refused)} refused by the portal`);
     note(run, 'info', `${run.status === 'stopped' ? 'Stopped by you' : 'Finished'}: ${parts.join(', ')}. Collecting time: ${duration(run.activeMs)}.`);
@@ -305,6 +307,74 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
     run.stats.rows = await store.countRows(run.id);
   }
 
+  /**
+   * M15: one step of Lookup by ID. Finishes the IDs (and stages) that need no request, then makes one request for the
+   * next ID and saves what it found on that ID's row before the next step, so a stop or a crash repeats nothing.
+   */
+  async function lookupStep(run) {
+    const { cfg } = run.lookup;
+    for (;;) {
+      const row = await store.nextPending(run.id);
+      if (!row) {
+        run.phase = 'done';
+        return;
+      }
+      const step = nextStep(row, cfg);
+      if (!step) {
+        await store.updateRow(run.id, row.key, { lk: row.lk ?? {}, pending: 0 });
+        run.lookup.done += 1;
+        for (const stage of cfg.stages) {
+          const result = row.lk?.[stage.id]?.result;
+          if (!result) continue;
+          const tally = (run.lookup.tally[stage.id] ??= {});
+          tally[result] = (tally[result] ?? 0) + 1;
+        }
+        note(run, 'info', rowSummary(row, cfg));
+        continue;
+      }
+      if (step.kind === 'settle') {
+        settle(row, step, cfg, run.loggedIn);
+        await store.updateRow(run.id, row.key, { lk: row.lk });
+        continue;
+      }
+      if (step.kind === 'list') {
+        const result = await timed(run, 'list', () => transport.list(run, step.page, run.size, step.fields, step.flowId));
+        if (result.outcome !== 'OK' && result.outcome !== 'EMPTY') {
+          if (await handleBad(run, result)) return;
+          await pause(run, 'shape', `${PAUSE_TEXT.shape} ${result.reason ?? ''}`.trim());
+          return;
+        }
+        applyList(row, step, result, cfg);
+        await store.updateRow(run.id, row.key, { lk: row.lk });
+        return;
+      }
+      const result = await timed(run, 'detail', () => transport.detail(run, { key: row.key, open: step.open }, step.flowId));
+      if (await handleBad(run, result)) return;
+      applyDetail(row, step, result);
+      await store.updateRow(run.id, row.key, { lk: row.lk });
+      const name = cfg.stages.find((x) => x.id === step.stage)?.name ?? step.stage;
+      if (result.outcome === 'OK') {
+        run.stats.detailDone += 1;
+        run.badInARow = 0;
+        for (const label of result.unknown ?? []) {
+          if (run.unknownLabels.includes(label)) continue;
+          run.unknownLabels.push(label);
+          note(run, 'warn', `A field the tool doesn't know, on the ${name} page of ${row.key}: "${label}". Not collected.`);
+        }
+      } else if (result.outcome === 'REFUSED') {
+        run.stats.refused += 1;
+        run.badInARow = 0;
+        note(run, 'info', `The portal refused the ${name} page of ${row.key}.`);
+      } else {
+        run.stats.detailFailed += 1;
+        run.badInARow += 1;
+        note(run, 'warn', `Couldn't read the ${name} page of ${row.key}${result.reason ? `: ${result.reason}` : '.'}`);
+        if (run.badInARow >= MAX_BAD_IN_A_ROW) await pause(run, 'shape', `${PAUSE_TEXT.shape} ${result.reason ?? ''}`.trim());
+      }
+      return;
+    }
+  }
+
   /** The session is checked by a request: a page can show Logout after the session has ended (insight 64). */
   async function sessionGone(run) {
     // Not on Flow 1: every report answer already shows a login wall. Not before the first request: it has only just been seen.
@@ -338,6 +408,7 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
           run.retrying = false;
           if (run.phase === 'list') await listStep(run);
           else if (run.phase === 'detail') await detailStep(run);
+          else if (run.phase === 'lookup') await lookupStep(run);
           else await reportStep(run);
           run.requests += 1;
           if (run.status === 'running' && !run.retrying) {
@@ -409,7 +480,7 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         pauseKind: null,
         reason: null,
         note: null,
-        phase: plan.offices ? 'report' : 'list',
+        phase: plan.lookup ? 'lookup' : plan.offices ? 'report' : 'list',
         fields: plan.fields,
         shown: plan.shown,
         loggedIn: plan.loggedIn,
@@ -451,11 +522,18 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         slow: null,
         stats: { rows: 0, detailTotal: 0, detailDone: 0, detailFailed: 0, refused: 0, multiLot: 0 },
         log: [],
+        lookup: plan.lookup ? { cfg: plan.lookup.cfg, total: plan.lookup.ids.length, done: 0, tally: {}, repeats: plan.lookup.repeats ?? 0, bad: plan.lookup.bad ?? [] } : null,
       };
       const login = plan.loggedIn === true ? ' Logged in.' : plan.loggedIn === false ? ' Logged out.' : '';
-      note(run, 'info', plan.offices
+      note(run, 'info', plan.lookup
+        ? `Started: ${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural} to trace through ${plan.lookup.cfg.stages.map((x) => x.name).join(', ')}.${login}`
+        : plan.offices
         ? `Started: ${plural(plan.offices.length, 'report')} to read.${login}`
         : `Started: ${plural(plan.rows ?? 0, 'row')} on ${plural(plan.totalPages ?? 1, 'list page')}${plan.searches ? `, ${count(plan.searches.length)} offices searched one at a time` : ''}; ${run.clusters.length ? 'with detail pages' : 'list only'}.${login}`);
+      if (plan.lookup) {
+        await store.addRows(run.id, plan.lookup.ids.map((id) => ({ key: id, pending: 1, lk: {} })));
+        run.stats.rows = plan.lookup.ids.length;
+      }
       await store.saveRun(run);
       onChange(run);
       loop(run.id);

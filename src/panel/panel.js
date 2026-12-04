@@ -10,7 +10,8 @@ import { buildListPicker } from './list-picker.js';
 import { buildOfficeEditor } from './office-editor.js';
 import { isPwdList, loadOfficeTree, rememberLive, TREE_KEY } from '../shared/offices.js';
 import { buildPlanSheet, renderRun } from './run-view.js';
-import { buildWorkbook, fileName } from '../shared/export.js';
+import { buildLookupWorkbook, buildWorkbook, fileName } from '../shared/export.js';
+import { buildLookupSheet } from './lookup-view.js';
 import { saveFile } from './save-file.js';
 import { logFileName, logJson, logText } from '../shared/run-log.js';
 import { buildXlsx } from '../shared/xlsx-writer.js';
@@ -266,7 +267,47 @@ const on = {
   },
   openOffices,
   openList,
+  openLookup,
 };
+
+// --- Lookup by ID (M15)
+
+const LOOKUP_KEY = 'lookup:choice';
+const lookupName = (/** @type {any} */ profile) => `Lookup by ${profile.lookup.input.name}`;
+
+/** Opens the lookup screen. Works from any e-GP page; the login state is asked of the portal (insight 64). */
+async function openLookup() {
+  setStatus('pending', 'Checking the login…');
+  try {
+    const state = /** @type {any} */ (await ask(MSG.LOOKUP_STATE));
+    if (!state.onPortal) throw new Error('Open any e-GP page in this tab, then try again.');
+    const profile = await loadProfile();
+    const remembered = /** @type {any} */ ((await chrome.storage.local.get(LOOKUP_KEY))[LOOKUP_KEY] ?? null);
+    setStatus('ok', 'Ready');
+    sheetEl.replaceChildren(buildLookupSheet({
+      profile,
+      loggedIn: state.loggedIn,
+      remembered,
+      onClose: closeSheet,
+      onStart: async (/** @type {any} */ choice) => {
+        await chrome.storage.local.set({ [LOOKUP_KEY]: { ticked: choice.ticked, chosen: choice.chosen } });
+        try {
+          const run = /** @type {any} */ (await ask(MSG.LOOKUP_START, choice));
+          shownRun = { ...run, flowName: lookupName(profile) };
+          closeSheet();
+          drawRun();
+        } catch (err) {
+          closeSheet();
+          showError(err);
+        }
+      },
+    }));
+    sheetEl.hidden = false;
+    document.getElementById('lookup-ids')?.focus({ preventScroll: true });
+  } catch (err) {
+    showError(err);
+  }
+}
 
 /** D68: years and projects, one or many. @param {string} id */
 function openList(id) {
@@ -450,7 +491,8 @@ const runActions = {
       const profile = await loadProfile();
       const rows = await createStore().allRows(shownRun.id);
       const flow = profile.flows[shownRun.flowId];
-      const sheets = buildWorkbook({ flow, run: shownRun, rows, toolVersion: chrome.runtime.getManifest().version, profileVersion: profile.profileVersion, siteHost: profile.site.host });
+      const about = { run: shownRun, rows, toolVersion: chrome.runtime.getManifest().version, profileVersion: profile.profileVersion, siteHost: profile.site.host };
+      const sheets = shownRun.lookup ? buildLookupWorkbook({ profile, ...about }) : buildWorkbook({ flow, ...about });
       // D54: .xls, unless the file is too big for that format.
       const fits = sheets.every((sheet) => sheet.rows.length <= XLS_MAX_ROWS && Math.max(0, ...sheet.rows.map((r) => r.length)) <= XLS_MAX_COLS);
       const blob = fits ? buildXls(sheets) : await buildXlsx(sheets);
@@ -479,7 +521,7 @@ async function checkRun() {
   if (mine !== runAsk) return !!shownRun;
   shownRun = run;
   if (!run) return false;
-  shownRun = { ...run, flowName: profile?.flows[run.flowId].name };
+  shownRun = { ...run, flowName: run.lookup ? lookupName(profile) : profile?.flows[run.flowId].name };
   drawRun();
   return true;
 }
@@ -508,7 +550,7 @@ function render() {
   const typing = active?.tagName === 'INPUT' && active.type === 'text' && !openList ? { value: active.value, start: active.selectionStart, end: active.selectionEnd } : null;
   const steady = steadyFilter();
   const { scrollTop } = screenEl;
-  screenEl.replaceChildren(current.flowId ? renderFlow(current, on) : renderNoPage(current));
+  screenEl.replaceChildren(current.flowId ? renderFlow(current, on) : renderNoPage(current, on));
   screenEl.scrollTop = scrollTop;
   // A filter above may have grown or shrunk, so the one that matters is put back where it was.
   const same = steady && shownFilters().find((f) => f.dataset.filter === steady.id);

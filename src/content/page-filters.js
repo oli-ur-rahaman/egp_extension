@@ -211,6 +211,12 @@ function sendDate(text, format) {
   return m && format === 'yyyy-mm-dd' ? `${m[3]}-${m[2]}-${m[1]}` : value;
 }
 
+/** M15: the search a fresh filter page sends, from the profile alone, with no page open (insight 96). @param {any} flow */
+export function blankFields(flow) {
+  const nothing = /** @type {any} */ ({ querySelector: () => null, querySelectorAll: () => [] });
+  return buildRequest(nothing, flow).fields;
+}
+
 /**
  * What a search sends, read from the page the user set up, and what to show for it in the file. Frozen when a run starts,
  * so the user can go on using the page. The fields are the ones the portal's own request carries (recon notes).

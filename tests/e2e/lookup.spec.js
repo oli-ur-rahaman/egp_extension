@@ -1,0 +1,144 @@
+/* global chrome */
+// M15 Lookup by ID on the fake portal: paste IDs, tick stages and fields, run, download, read the file back.
+// Run `npm run build` first.
+import { test, expect, chromium } from '@playwright/test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import * as XLSX from '../../vendor/xlsx.js';
+import { createMockPortal } from '../mock-server/server.js';
+
+const root = path.resolve(import.meta.dirname, '..', '..');
+const dist = path.join(root, 'dist');
+const profile = JSON.parse(await readFile(path.join(root, 'profiles/eprocure.gov.bd.json'), 'utf8'));
+const BASE = profile.site.baseUrl;
+
+async function setup({ loggedIn = false, start = '/' } = {}) {
+  const portal = createMockPortal({ rows: { tender_info: 20, app_info: 20, contract_info: 20, experience_info: 20 }, loggedIn });
+  const mock = await portal.start();
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'egp-lookup-'));
+  const context = await chromium.launchPersistentContext(dir, { channel: 'chromium', args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`] });
+  context.setDefaultTimeout(15000);
+  await context.route(/^https?:\/\//, async (route) => {
+    const url = route.request().url();
+    if (!url.startsWith(BASE)) return route.abort();
+    const res = await fetch(mock + url.slice(BASE.length), { method: route.request().method(), headers: { 'Content-Type': route.request().headers()['content-type'] ?? 'text/plain' }, body: route.request().postData() ?? undefined });
+    return route.fulfill({ status: res.status, contentType: res.headers.get('content-type') ?? 'text/html', body: await res.text() });
+  });
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  await worker.evaluate(() => chrome.storage.session.set({ testPaceMs: 5 }));
+  const page = await context.newPage();
+  const tabId = await worker.evaluate(async () => (await chrome.tabs.query({ active: true }))[0].id);
+  const panel = await context.newPage();
+  const ext = new URL(worker.url()).host;
+  await page.goto(BASE + start);
+  await panel.goto(`chrome-extension://${ext}/panel/index.html?tab=${tabId}`);
+  return {
+    portal, context, worker, page, panel,
+    close: async () => {
+      await context.close();
+      await rm(dir, { recursive: true, force: true });
+      await portal.stop();
+    },
+  };
+}
+
+/** The file the panel just downloaded, read back. */
+async function downloaded(t) {
+  const last = await t.worker.evaluate(async () => (await chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 }))[0]?.id ?? null);
+  await t.panel.locator('#run-download').click();
+  await expect.poll(async () => t.worker.evaluate(async (before) => {
+    const [item] = await chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 });
+    return item && item.id !== before ? item.state : 'waiting';
+  }, last), { timeout: 15000 }).toBe('complete');
+  const item = await t.worker.evaluate(async () => (await chrome.downloads.search({ orderBy: ['-startTime'], limit: 1 }))[0]);
+  const book = XLSX.read(await readFile(item.filename), { type: 'buffer' });
+  return { book, data: XLSX.utils.sheet_to_json(book.Sheets.Data, { raw: true }), about: XLSX.utils.sheet_to_json(book.Sheets['About this grab'], { header: 1 }) };
+}
+
+const openStage = (t, name) => t.panel.locator(`button[aria-label="Show the groups of ${name}"]`).click();
+const group = (t, id) => t.panel.locator(`input[data-group="${id}"]`);
+const firstCluster = (flowId) => profile.flows[flowId].detail.clusters[0].id;
+
+test('logged out, from any e-GP page: paste, tick, trace, and a file with one row per Tender ID (M15-MC1 on the fake portal)', async () => {
+  const t = await setup();
+  try {
+    await t.panel.locator('#lookup-open').click();
+    await expect(t.panel.locator('#lookup-login')).toHaveText('Logged out');
+    await expect(t.panel.locator('#sheet')).toContainText("LTM tenders aren't listed");
+    await expect(t.panel.locator('#lookup-start')).toBeDisabled();
+    await expect(t.panel.locator('#lookup-reasons')).toContainText('Paste at least one Tender ID');
+    await t.panel.locator('#lookup-ids').fill('7100001 7100002\n7100003, 7100004;7100005 7100006 7100003 abc 7100008');
+    await expect(t.panel.locator('#lookup-count')).toHaveText('7 Tender IDs; 1 repeat left out.');
+    await expect(t.panel.locator('#lookup-bad')).toHaveText('Not Tender IDs, left out: abc.');
+    await expect(t.panel.locator('#lookup-reasons')).toContainText('Tick at least one stage');
+
+    // Stages and fields: a field ticked ticks its stage (D57).
+    await t.panel.locator('input[data-stage="tender"]').check();
+    await openStage(t, 'Tender');
+    await group(t, 'tender.list').check();
+    await openStage(t, 'APP');
+    await group(t, `app.${firstCluster('app_info')}`).check();
+    await expect(t.panel.locator('input[data-stage="app"]')).toBeChecked();
+    await openStage(t, 'Contract');
+    await group(t, 'contract.list').check();
+    await t.panel.locator('input[data-stage="experience"]').check();
+    await openStage(t, 'Experience');
+    await group(t, `experience.${firstCluster('experience_info')}`).check();
+    await expect(t.panel.locator('#lookup-start')).toBeEnabled();
+    await expect(t.panel.locator('#lookup-estimate')).toContainText('requests for each Tender ID');
+
+    await t.panel.locator('#lookup-start').click();
+    await expect(t.panel.locator('#run-state')).toHaveText('Finished', { timeout: 60000 });
+    await expect(t.panel.locator('#run-numbers')).toContainText('7 of 7');
+    await expect(t.panel.locator('#flow-name')).toHaveText('Lookup by Tender ID');
+    expect(t.context.pages()).toHaveLength(3); // no tab opened
+
+    const file = await downloaded(t);
+    expect(file.book.SheetNames).toEqual(['About this grab', 'Data']);
+    const rows = Object.fromEntries(file.data.map((r) => [String(r['Tender ID']), r]));
+    expect(file.data.map((r) => String(r['Tender ID']))).toEqual(['7100001', '7100002', '7100003', '7100004', '7100005', '7100006', '7100008']);
+    const results = (id) => ['APP', 'Tender', 'Contract', 'Experience'].map((s) => rows[id][`${s}: result`]);
+    expect(results('7100001')).toEqual(['Found', 'Found', 'None yet', 'None']);
+    expect(results('7100003')).toEqual(['Found', 'Found', 'Found', 'Found']);
+    expect(results('7100005')).toEqual(['Not reached', 'Refused by the portal', 'None yet', 'None']);
+    expect(results('7100006')).toEqual(['Not reached', 'Not listed when logged out', 'None yet', 'None']);
+    // An LTM tender logged out: no notice, so no APP; its contract is still found (insight 56, D82).
+    expect(results('7100008')).toEqual(['Not reached', 'Not listed when logged out', 'Found', 'None']);
+    expect(rows['7100004']['Contract: how many']).toBe(2);
+    expect(String(rows['7100004'][`Contract: ${profile.flows.contract_info.list.columns.flatMap((c) => c.parts).find((p) => p.key === 'tender_id').header}`]).split('\n')).toEqual(['7100004', '7100004']);
+    expect(rows['7100003']['Login state']).toBe('Logged out');
+    const about = file.about.map((r) => r.join(' | ')).join('\n');
+    expect(about).toContain('Lookup by Tender ID');
+    expect(about).toContain('7 of 7');
+    expect(about).toContain('Repeats left out | 1');
+    expect(about).toContain('Not IDs, left out | abc');
+  } finally {
+    await t.close();
+  }
+});
+
+test('logged in, from a report page: the entry is there too, and an LTM tender is found with its APP', async () => {
+  const t = await setup({ loggedIn: true, start: profile.flows.contract_info.page.url });
+  try {
+    await expect(t.panel.locator('[data-filter]').first()).toBeVisible();
+    await t.panel.locator('#lookup-open').click();
+    await expect(t.panel.locator('#lookup-login')).toHaveText('Logged in');
+    await expect(t.panel.locator('#sheet')).not.toContainText("LTM tenders aren't listed");
+    await t.panel.locator('#lookup-ids').fill('7100008');
+    await t.panel.locator('input[data-stage="app"]').check();
+    await t.panel.locator('input[data-stage="tender"]').check();
+    await t.panel.locator('#lookup-start').click();
+    await expect(t.panel.locator('#run-state')).toHaveText('Finished', { timeout: 30000 });
+    const file = await downloaded(t);
+    expect([file.data[0]['APP: result'], file.data[0]['Tender: result']]).toEqual(['Found', 'Found']);
+    expect(file.data[0]['Contract: result']).toBeUndefined();
+    // The choice is remembered for next time; the IDs are not.
+    await t.panel.locator('#run-new').click();
+    await t.panel.locator('#lookup-open').click();
+    await expect(t.panel.locator('input[data-stage="app"]')).toBeChecked();
+    await expect(t.panel.locator('#lookup-ids')).toHaveValue('');
+  } finally {
+    await t.close();
+  }
+});

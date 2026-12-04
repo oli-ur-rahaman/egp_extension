@@ -163,12 +163,22 @@ function filterCard(flow, filter, scan, loggedIn, on, note) {
     warn && h('p', { class: 'hint warn' }, warn));
 }
 
+/** M15: Lookup by ID works from any e-GP page. */
+function lookupEntry(state, on) {
+  return h('section', { class: 'lookup-entry', id: 'lookup-entry' },
+    h('div', { class: 'lookup-entry-text' },
+      h('b', {}, 'Have Tender IDs?'),
+      h('span', { class: 'hint' }, state.onPortal ? 'Follow them through APP, notice, contract and experience.' : 'Open any e-GP page in this tab first.')),
+    h('button', { id: 'lookup-open', type: 'button', class: 'btn', disabled: !state.onPortal, onclick: () => on.openLookup() }, 'Lookup by ID'));
+}
+
 /** Screen shown when the tab isn't on a report page. */
-export function renderNoPage(state) {
+export function renderNoPage(state, on) {
   return h('section', { id: 'no-page' },
     h('div', { class: 'empty-state' },
       h('h2', {}, state.onPortal ? 'Open a report page' : 'Open e-GP, then a report page'),
       h('p', {}, 'The filters appear here when this tab is on one of these pages.')),
+    on && lookupEntry(state, on),
     h('ol', { class: 'flows' }, ...state.flows.map((f) => h('li', {},
       h('div', { class: 'flow-title' }, `Flow ${f.number} · ${f.name}`, f.login === 'required' && h('span', { class: 'tag' }, 'needs a login')),
       h('p', { class: 'hint' }, f.route.join(' → '))))));
@@ -231,7 +241,7 @@ export function renderFlow(state, on, now = new Date()) {
   const changed = present.filter((f) => !scans[f.id]?.locked && isChanged(f, values[f.id]) && !(f.id === windowFilter && values[f.id]?.fromToday && values[f.id]?.toToday));
   const changedOthers = others.filter((f) => changed.includes(f)).length;
 
-  return h('div', { id: 'flow-view' }, header, pageProblem,
+  return h('div', { id: 'flow-view' }, header, pageProblem, on.openLookup && lookupEntry({ onPortal: true }, on),
     h('section', { class: 'section', id: 'filters' },
       h('div', { class: 'section-head' },
         h('h3', {}, 'Filters'),

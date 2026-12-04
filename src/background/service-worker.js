@@ -9,6 +9,8 @@ import { createStore } from './store.js';
 import { detectFlow, isPortal } from '../shared/flow-detect.js';
 import { loadProfile } from '../shared/profile.js';
 import { expiredRuns } from '../shared/retention.js';
+import { lookupConfig } from '../shared/lookup.js';
+import { blankFields } from '../content/page-filters.js';
 
 const startedAt = Date.now();
 
@@ -162,10 +164,10 @@ function sleep(ms) {
   });
 }
 
-/** @param {any} run @param {any} message */
-async function askForRun(run, message) {
+/** @param {any} run @param {any} message @param {string} [flowId] the flow of this request, when not the run's own (M15) */
+async function askForRun(run, message, flowId) {
   const profile = await getProfile();
-  const flow = profile.flows[run.flowId];
+  const flow = profile.flows[flowId ?? run.flowId];
   const tab = await chrome.tabs.get(run.tabId).catch(() => null);
   if (!tab?.id || !tab.url || !isPortal(profile, tab.url)) throw new TabGone();
   try {
@@ -188,9 +190,9 @@ async function askForRun(run, message) {
 
 const transport = {
   /** @param {any} run @param {number} page @param {number} size */
-  list: (/** @type {any} */ run, /** @type {number} */ page, /** @type {number} */ size, /** @type {any} */ fields) => askForRun(run, { type: MSG.AGENT_LIST, fields: fields ?? run.fields, page, size }),
-  /** @param {any} run @param {any} row */
-  detail: (run, row) => askForRun(run, { type: MSG.AGENT_DETAIL, open: row.open }),
+  list: (/** @type {any} */ run, /** @type {number} */ page, /** @type {number} */ size, /** @type {any} */ fields, /** @type {string} */ flowId) => askForRun(run, { type: MSG.AGENT_LIST, fields: fields ?? run.fields, page, size }, flowId),
+  /** @param {any} run @param {any} row @param {string} [flowId] */
+  detail: (run, row, flowId) => askForRun(run, { type: MSG.AGENT_DETAIL, open: row.open }, flowId),
   /** @param {any} run @param {any} office */
   report: (run, office) => askForRun(run, { type: MSG.AGENT_REPORT, fields: { ...run.fields, ...(office.fields ?? { [run.loop.field]: office.value, [run.loop.mirror]: office.text }) } }),
   /** @param {any} run */
@@ -337,6 +339,32 @@ const handlers = {
     for (const old of await store.allRuns()) if (old.dismissed) await store.deleteRun(old.id);
     await chrome.storage.session.set({ runAlive: true });
     return (await getEngine()).start({ ...plan, clusters, chosen, scope, tables, rowsMode });
+  },
+  /** M15: whether this tab can run a lookup, and the login state, asked of the portal (insight 64). */
+  [MSG.LOOKUP_STATE]: async ({ tabId }) => {
+    const profile = await getProfile();
+    const tab = await panelTab(tabId);
+    if (!tab?.id || !tab.url || !isPortal(profile, tab.url)) return { onPortal: false };
+    const reply = await askAgent(tab.id, { type: MSG.AGENT_SESSION, profile });
+    if (reply?.network) throw new Error(reply.network);
+    return { onPortal: true, loggedIn: !!reply?.loggedIn, tabId: tab.id };
+  },
+  /** M15: starts Lookup by ID from this tab, which can be on any e-GP page: each request names its own flow. */
+  [MSG.LOOKUP_START]: async ({ tabId, ids, repeats, bad, ticked, chosen }) => {
+    const running = (await store.allRuns()).find((/** @type {any} */ r) => r.status === 'running');
+    if (running) throw new Error('A run is already going in another tab. Pause or stop it first.');
+    const profile = await getProfile();
+    const tab = await panelTab(tabId);
+    if (!tab?.id || !tab.url || !isPortal(profile, tab.url)) throw new Error('This tab is no longer on e-GP. Open any e-GP page in it, then start again.');
+    const session = await askAgent(tab.id, { type: MSG.AGENT_SESSION, profile });
+    if (session?.network) throw new Error(session.network);
+    const base = Object.fromEntries(Object.entries(/** @type {Record<string, any>} */ (profile.flows)).filter(([, f]) => f.list).map(([id, f]) => [id, blankFields(f)]));
+    const cfg = lookupConfig(profile, { ticked, chosen }, base);
+    if (!cfg.stages.length) throw new Error('Tick at least one stage.');
+    for (const old of await store.allRuns()) if (old.dismissed) await store.deleteRun(old.id);
+    await chrome.storage.session.set({ runAlive: true });
+    const size = profile.flows[cfg.stages[0].flowId].list.request.defaultSize;
+    return (await getEngine()).start({ tabId: tab.id, flowId: null, fields: {}, shown: [], loggedIn: !!session?.loggedIn, size, lookup: { cfg, ids, repeats, bad } });
   },
   [MSG.RUN_STATE]: async ({ tabId }) => {
     const run = await runFor(tabId);

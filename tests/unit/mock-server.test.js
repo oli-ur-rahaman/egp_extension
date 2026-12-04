@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Window } from 'happy-dom';
 import { createMockPortal } from '../mock-server/server.js';
 import { classifyPage, OUTCOME } from '../../src/shared/sentinel.js';
+import { parseDetail, parseList } from '../../src/shared/page-parse.js';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const profile = JSON.parse(readFileSync(path.join(root, 'profiles/eprocure.gov.bd.json'), 'utf8'));
@@ -158,5 +159,45 @@ describe('faults', () => {
     expect(Date.now() - t0).toBeGreaterThanOrEqual(50);
     expect(slow.state.requests).toHaveLength(1);
     await slow.stop();
+  });
+});
+
+describe('the lookup world (M15)', () => {
+  const field = (flowId, filterId) => profile.flows[flowId].filters.find((f) => f.id === filterId).requestField;
+  const listOf = async (flowId, fields) => {
+    const html = await (await post(listUrl(flowId), { ...fields, pageNo: '1', size: '100' })).text();
+    const w = new Window();
+    w.document.write(`<html><head><title></title></head><body><table id="${profile.flows[flowId].list.tableId}"><tbody>${html}</tbody></table></body></html>`);
+    return parseList(w.document, profile.flows[flowId]);
+  };
+  const detailOf = async (flowId, open) => {
+    const { url, method } = profile.flows[flowId].detail.open;
+    const query = new URLSearchParams(open).toString();
+    const res = method === 'GET' ? await fetch(`${base}${url}?${query}`) : await post(url, open);
+    const w = new Window();
+    w.document.write(await res.text());
+    return parseDetail(w.document, profile.flows[flowId]).values;
+  };
+
+  it('links a tender across the four lists, as the portal does', async () => {
+    const t = await listOf('tender_info', { [field('tender_info', 'tender_id')]: '7100003' });
+    expect(t.rows.map((r) => r.values.tender_id)).toEqual(['7100003']);
+    const notice = await detailOf('tender_info', t.rows[0].open);
+    expect(notice.app_id).toBe('8100003');
+    expect(notice.package.startsWith('LK/2026/003 ')).toBe(true);
+    const app = await listOf('app_info', { [field('app_info', 'app_id')]: '8100003' });
+    expect(app.rows.map((r) => r.values.package_no)).toEqual(['LK/2026/00', 'LK/2026/003']);
+    const contracts = await listOf('contract_info', { [field('contract_info', 'tender_id')]: '7100003' });
+    expect(contracts.rows.map((r) => r.values.tender_id)).toEqual(['7100003']);
+    const records = await listOf('experience_info', { [field('experience_info', 'tender_id')]: '7100003' });
+    expect(records.rows.map((r) => r.values.tender_id)).toEqual(['7100003']);
+    expect(Object.keys(await detailOf('experience_info', records.rows[0].open)).length).toBeGreaterThan(5);
+  });
+
+  it('two contracts for one tender; none where none; an LTM tender hidden logged out', async () => {
+    expect((await listOf('contract_info', { [field('contract_info', 'tender_id')]: '7100004' })).rows).toHaveLength(2);
+    expect((await listOf('contract_info', { [field('contract_info', 'tender_id')]: '7100001' })).empty).toBe(true);
+    expect((await listOf('tender_info', { [field('tender_info', 'tender_id')]: '7100008' })).empty).toBe(true);
+    expect((await listOf('contract_info', { [field('contract_info', 'tender_id')]: '7100008' })).rows).toHaveLength(1);
   });
 });

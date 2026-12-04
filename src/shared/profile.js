@@ -202,6 +202,39 @@ export function checkConsistency(profile) {
       }
     }
   }
+  if (profile.lookup) problems.push(...checkLookup(profile));
+  return problems;
+}
+
+/** M15: every stage of Lookup by ID names a flow, filter, list key and notice field that exist. @param {Record<string, any>} profile */
+function checkLookup(profile) {
+  /** @type {string[]} */
+  const problems = [];
+  const { stages, order } = profile.lookup;
+  const stageIds = stages.map((/** @type {any} */ s) => s.id);
+  problems.push(...duplicates(stageIds, 'stage', 'lookup'));
+  for (const id of order) if (!stageIds.includes(id)) problems.push(`lookup: order names stage "${id}", which doesn't exist`);
+  for (const id of stageIds) if (!order.includes(id)) problems.push(`lookup: stage "${id}" isn't in order`);
+  const flowOf = (/** @type {string} */ stageId) => profile.flows?.[stages.find((/** @type {any} */ s) => s.id === stageId)?.flow];
+  const listKeys = (/** @type {any} */ flow) => (flow?.list?.columns ?? []).flatMap((/** @type {any} */ c) => c.parts.map((/** @type {any} */ p) => p.key));
+  const detailIds = (/** @type {any} */ flow) => (flow?.detail?.fields ?? []).map((/** @type {any} */ f) => f.id);
+  for (const stage of stages) {
+    const flow = profile.flows?.[stage.flow];
+    if (!flow?.list || !flow.detail) {
+      problems.push(`lookup: stage "${stage.id}" names flow "${stage.flow}", which isn't a list flow`);
+      continue;
+    }
+    const filter = flow.filters.find((/** @type {any} */ f) => f.id === stage.filter);
+    if (!filter?.requestField) problems.push(`lookup: stage "${stage.id}" names filter "${stage.filter}", which ${filter ? 'has no request field' : "doesn't exist"}`);
+    if (stage.rowKey && !listKeys(flow).includes(stage.rowKey)) problems.push(`lookup: stage "${stage.id}" rowKey "${stage.rowKey}" isn't a list key`);
+    if (!stage.rowKey && !stage.match) problems.push(`lookup: stage "${stage.id}" needs a rowKey or a match`);
+    if (stage.match && !listKeys(flow).includes(stage.match.listKey)) problems.push(`lookup: stage "${stage.id}" match.listKey "${stage.match.listKey}" isn't a list key`);
+    for (const link of [stage.from, stage.match].filter(Boolean)) {
+      if (!stageIds.includes(link.stage)) problems.push(`lookup: stage "${stage.id}" links to stage "${link.stage}", which doesn't exist`);
+      else if (!detailIds(flowOf(link.stage)).includes(link.field)) problems.push(`lookup: stage "${stage.id}" reads "${link.field}", which isn't a detail field of stage "${link.stage}"`);
+      else if (order.indexOf(link.stage) > order.indexOf(stage.id)) problems.push(`lookup: stage "${stage.id}" needs stage "${link.stage}", which comes after it in order`);
+    }
+  }
   return problems;
 }
 

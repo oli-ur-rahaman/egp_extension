@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
+import { parseDetail, parseList } from '../../src/shared/page-parse.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const fixtures = path.join(root, 'tests', 'fixtures');
@@ -50,6 +51,61 @@ function buildRows(flowId, wanted) {
   return { header, rows: out };
 }
 
+/**
+ * M15: tenders whose IDs link across the four lists, as on the portal: the notice names its APP and Package No., the
+ * APP lists the package (after a look-alike), and Flows 4 and 5 list the tender's contracts and records by Tender ID.
+ * Built from the saved rows and pages, with their own IDs swapped for these.
+ */
+export const LOOKUP_WORLD = [
+  { tender: '7100001', app: '8100001', pkg: 'LK/2026/001', contracts: 0, records: 0 },
+  { tender: '7100002', app: '8100002', pkg: 'LK/2026/002', contracts: 1, records: 0 },
+  { tender: '7100003', app: '8100003', pkg: 'LK/2026/003', contracts: 1, records: 1 },
+  { tender: '7100004', app: '8100004', pkg: 'LK/2026/004', contracts: 2, records: 0 },
+  { tender: '7100005', app: '8100005', pkg: 'LK/2026/005', contracts: 0, records: 0, refused: true },
+  { tender: '7100008', app: '8100008', pkg: 'LK/2026/008', contracts: 1, records: 0, ltm: true },
+];
+
+const swap = (html, pairs) => pairs.reduce((out, [from, to]) => (from ? out.split(from).join(to) : out), html);
+
+function lookupWorld() {
+  const template = (flowId) => {
+    const { header, rows } = loadRows(FLOWS[flowId].prefix);
+    const window = new Window();
+    window.document.write(`<table id="${profile.flows[flowId].list.tableId}"><tbody>${rows[0]}</tbody></table>`);
+    const parsed = parseList(window.document, profile.flows[flowId]).rows[0];
+    window.close();
+    return { header, html: rows[0], values: parsed.values, open: parsed.open };
+  };
+  const t2 = template('tender_info');
+  const t3 = template('app_info');
+  const t4 = template('contract_info');
+  const t5 = template('experience_info');
+  const noticeHtml = read('flow2/notice-works');
+  const window = new Window();
+  window.document.write(noticeHtml);
+  const notice = parseDetail(window.document, profile.flows.tender_info).values;
+  window.close();
+  const noticePkg = notice.package.split(' ')[0];
+  const ids = (w, i) => ({ pkg: `91${w.tender.slice(-4)}`, decoy: `92${w.tender.slice(-4)}`, contract: `93${w.tender.slice(-4)}${i}`, record: `94${w.tender.slice(-4)}${i}` });
+  return LOOKUP_WORLD.map((w) => {
+    const id = ids(w, 0);
+    return {
+      ...w,
+      ids: id,
+      tenderRow: swap(t2.html, [[t2.values.tender_id, w.tender]]),
+      notice: swap(noticeHtml, [[notice.app_id, w.app], [noticePkg, w.pkg], [notice.tender_id_detail, w.tender]]),
+      appRows: [
+        swap(t3.html, [[t3.values.app_id, w.app], [t3.values.package_id, id.decoy], [t3.values.package_no, `${w.pkg.slice(0, -1)}`]]),
+        swap(t3.html, [[t3.values.app_id, w.app], [t3.values.package_id, id.pkg], [t3.values.package_no, w.pkg]]),
+      ],
+      contractRows: Array.from({ length: w.contracts }, (_, i) => swap(t4.html, [[t4.values.tender_id, w.tender], [t4.values.contract_id, ids(w, i).contract]])),
+      recordRows: Array.from({ length: w.records }, (_, i) => t5.html.split(t5.open.Id).join(ids(w, i).record).replace(t5.values.tender_id, w.tender)),
+      contractIds: Array.from({ length: w.contracts }, (_, i) => ids(w, i).contract),
+      recordIds: Array.from({ length: w.records }, (_, i) => ids(w, i).record),
+    };
+  }).concat([{ headers: { tender_info: t2.header, app_info: t3.header, contract_info: t4.header, experience_info: t5.header } }]);
+}
+
 function layoutsOf(flowId) {
   return Object.entries(manifest).filter(([, m]) => m.flow === flowId && m.kind === 'detail').map(([name]) => name);
 }
@@ -65,6 +121,9 @@ const htmlOf = (res, status, body, headers = {}) => {
 export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } = {}) {
   const data = Object.fromEntries(Object.keys(FLOWS).map((id) => [id, buildRows(id, rows[id] ?? 250)]));
   const state = { loggedIn, latencyMs, requests: [], reports: [], faults: {} };
+  const worldAll = lookupWorld();
+  const world = worldAll.slice(0, -1);
+  const worldHeaders = worldAll.at(-1).headers;
   const pageRoutes = new Map(Object.entries(profile.flows).map(([id, f]) => [new URL(f.page.url, 'http://x').pathname, id]));
   const listRoutes = new Map(Object.keys(FLOWS).map((id) => [profile.flows[id].list.request.url, id]));
   const detailRoutes = new Map(Object.keys(FLOWS).map((id) => [profile.flows[id].detail.open.url, id]));
@@ -84,7 +143,33 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
     .replace(/(<label[^>]*id="t\dlab\d+_\d+"[^>]*>)[^<]*(<\/label>)/g, '$1$2');
   const officeField = (flowId) => profile.flows[flowId].filters.find((f) => f.id === 'procuring_entity')?.requestField;
 
+  /** M15: an ID search for a tender of the lookup world; null for any other search. */
+  function worldList(flowId, form) {
+    const value = (form.get(FLOWS[flowId].searchField) ?? '').trim();
+    if (!value) return null;
+    const w = world.find((x) => (flowId === 'app_info' ? x.app : x.tender) === value);
+    if (!w) return null;
+    const rows = { tender_info: w.ltm && !state.loggedIn ? [] : [w.tenderRow], app_info: w.appRows, contract_info: w.contractRows, experience_info: w.recordRows }[flowId];
+    if (!rows.length) return read(`${FLOWS[flowId].prefix}/list-empty`);
+    return worldHeaders[flowId] + rows.join('') + `<input type="hidden" id="totalPages" value="1"><input type="hidden" id="cntTenBrief" value="${rows.length}">`;
+  }
+
+  /** M15: a detail page of the lookup world; null for any other. */
+  function worldDetail(flowId, id) {
+    if (flowId === 'tender_info') {
+      const w = world.find((x) => x.tender === id);
+      if (!w) return null;
+      return w.refused || (w.ltm && !state.loggedIn) ? read('flow2/notice-refused') : w.notice;
+    }
+    if (flowId === 'app_info' && world.some((x) => x.ids.pkg === id || x.ids.decoy === id)) return read('flow3/package-works');
+    if (flowId === 'contract_info' && world.some((x) => x.contractIds.includes(id))) return read('flow4/contract-new');
+    if (flowId === 'experience_info' && world.some((x) => x.recordIds.includes(id))) return read('flow5/experience-plain');
+    return null;
+  }
+
   function listAnswer(flowId, form) {
+    const fromWorld = worldList(flowId, form);
+    if (fromWorld !== null) return fromWorld;
     const { prefix, searchField } = FLOWS[flowId];
     const { header, rows: all } = data[flowId];
     const search = form.get(searchField);
@@ -106,6 +191,8 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
   }
 
   function detailAnswer(flowId, id) {
+    const fromWorld = worldDetail(flowId, id);
+    if (fromWorld !== null) return fromWorld;
     const layouts = layoutsOf(flowId);
     const index = data[flowId].rows.findIndex((r) => r.id === id);
     return read(layouts[(index < 0 ? 0 : index) % layouts.length]);

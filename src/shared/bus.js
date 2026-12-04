@@ -19,6 +19,8 @@ export const MSG = Object.freeze({
   RUN_STOP: 'sw/run-stop',
   RUN_DISMISS: 'sw/run-dismiss',
   RUN_CHANGED: 'panel/run-changed',
+  LOOKUP_STATE: 'sw/lookup-state',
+  LOOKUP_START: 'sw/lookup-start',
   AGENT_BUILD: 'agent/build',
   AGENT_LIST: 'agent/list',
   AGENT_DETAIL: 'agent/detail',

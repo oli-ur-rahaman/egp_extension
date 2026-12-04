@@ -341,3 +341,19 @@ label.node input { margin-top: 2px; flex: none; }
 /* D71: an old background with a new panel. Nothing may start until it's reloaded. */
 #stale-build { margin: 8px; }
 .stale-build #start, .stale-build #run-start { pointer-events: none; opacity: .4; }
+/* M15 Lookup by ID */
+.lookup-entry { display: flex; align-items: center; gap: 12px; margin: 0 16px 12px; padding: 10px 12px; border: 1px solid var(--divider); border-radius: 12px; }
+.lookup-entry-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lookup-entry-text .hint { margin: 0; }
+.lookup-entry .btn { flex: none; }
+#lookup-ids { display: block; width: 100%; min-height: 96px; padding: 8px 10px; font: inherit; font-variant-numeric: tabular-nums; line-height: 20px; color: inherit; background: var(--bg); border: 1px solid var(--outline); border-radius: 8px; resize: vertical; }
+#lookup-ids:hover { border-color: var(--text); }
+#lookup-ids:focus { outline: 2px solid var(--primary); outline-offset: -1px; border-color: transparent; }
+.stage-group { border-bottom: 1px solid var(--divider); }
+.stage-group > .cluster-head .cluster b { display: block; font-weight: 600; }
+.stage-body { margin: 0 0 8px 28px; }
+.stage-body[hidden] { display: none; }
+.stage-body .cluster-group:last-child { border-bottom: 0; }
+#lookup-reasons { margin-bottom: 8px; }
+#sheet .plan-body .meta { margin: 0 0 8px; }
+#sheet .plan-body .banner { margin: 8px 0; }

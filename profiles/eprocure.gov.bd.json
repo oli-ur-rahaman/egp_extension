@@ -1,7 +1,7 @@
 {
   "$comment": "Site Profile: everything the tool knows about the portal. Evidence: docs/recon/. Decisions (D#): docs/PROJECT_PLAN.md section 8. Selectors and cell splits are proven against saved pages in stage B2.",
   "site": { "host": "www.eprocure.gov.bd", "baseUrl": "https://www.eprocure.gov.bd", "language": "English" },
-  "profileVersion": "1.7.0",
+  "profileVersion": "1.8.0",
   "capturedAt": "2026-11-06",
   "pageStates": {
     "loginForm": "#txtPassword",
@@ -63,6 +63,27 @@
       "answer": "optionsHtml",
       "note": "param1 is the budget word from valueMap; empty when none is chosen. startDate is the financial year's text."
     }
+  },
+  "lookup": {
+    "$comment": "M15 Lookup by ID (D56, D57, D62, D82, D83). Each stage is a search on one flow with only its ID filled in, the rest as the flow's blank form sends it (insight 96), then the detail page of each row whose key equals the ID. Stages run in 'order'; the file and the panel show them in the order of 'stages', the order of a tender's life.",
+    "input": { "name": "Tender ID", "plural": "Tender IDs", "pattern": "^[0-9]{3,9}$" },
+    "order": ["tender", "app", "contract", "experience"],
+    "maxPages": 30,
+    "maxRecords": 10,
+    "stages": [
+      {
+        "id": "app",
+        "name": "APP",
+        "flow": "app_info",
+        "filter": "app_id",
+        "from": { "stage": "tender", "field": "app_id" },
+        "match": { "listKey": "package_no", "stage": "tender", "field": "package" },
+        "note": "The notice gives App ID and a Package value that begins with the Package No.; every page of the APP is read and the package matched by Package No., never by position (insights 97, 98)."
+      },
+      { "id": "tender", "name": "Tender", "flow": "tender_info", "filter": "tender_id", "rowKey": "tender_id", "hiddenLoggedOut": true, "note": "Logged out, LTM tenders are not listed and their notices don't open (insight 47, D82)." },
+      { "id": "contract", "name": "Contract", "flow": "contract_info", "filter": "tender_id", "rowKey": "tender_id", "many": true },
+      { "id": "experience", "name": "Experience", "flow": "experience_info", "filter": "tender_id", "rowKey": "tender_id", "many": true, "note": "Often none, especially for recent contracts (insight 71)." }
+    ]
   },
   "flows": {
     "procurement_transaction_report": {

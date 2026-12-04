@@ -671,7 +671,7 @@ Every module below lists purpose, the pages it touches, tasks, Claude's automate
 
 ### M15 — Lookup by ID (D56, D57): planned in detail 2026-12-04, not built
 
-**Status: planned (D82); live study done (T02, T03, 2026-12-04); build L1 next.** The owner's design is D57 (modes and stages), D59 (Detailed report), D61 (APP-to-tender route, study types), D62 (output), D63 (no 100-ID limit). The owner is the ToR (D81).
+**Status: L1 Mode A built (v0.14.0, 2026-12-05), waiting for the owner's check (M15-MC1); L2 Mode B next.** The owner's design is D57 (modes and stages), D59 (Detailed report), D61 (APP-to-tender route, study types), D62 (output), D63 (no 100-ID limit). The owner is the ToR (D81).
 
 **Purpose:** the other runs start from filters and find many rows. This starts from IDs the user already holds and follows each one through its life: APP, Tender, Contract, Experience.
 
@@ -759,13 +759,13 @@ Whichever route finds the tender, **the notice is then opened and its App ID and
 
 | Task | Description | Est. | Status |
 |---|---|---|---|
-| M15-T04 | Profile `lookup` section, schema and profile tests | 2 h | [ ] |
-| M15-T05 | `lookup-plan.js`: input reading, next step, estimate | 3 h | [ ] |
-| M15-T06 | A search built from the profile alone; transport names the flow per request | 2 h | [ ] |
-| M15-T07 | Engine `lookup` phase with per-stage results | 4 h | [ ] |
-| M15-T08 | Panel: Lookup screen, stage, group and field ticks, login warning, estimate, run counts | 4 h | [ ] |
-| M15-T09 | Workbook: About and Data, one row per Tender ID | 4 h | [ ] |
-| M15-T10 | Fake portal by ID (notice only, awarded, with experience, several contracts, LTM logged out, refused, unknown ID); browser test end to end | 3 h | [ ] |
+| M15-T04 | Profile `lookup` section, schema and profile tests | 2 h | [x] profile 1.8.0; a broken link between stages is refused at load |
+| M15-T05 | `lookup-plan.js`: input reading, next step, estimate | 3 h | [x] as `src/shared/lookup.js` |
+| M15-T06 | A search built from the profile alone; transport names the flow per request | 2 h | [x] `blankFields`; one e-GP tab serves every flow |
+| M15-T07 | Engine `lookup` phase with per-stage results | 4 h | [x] saved after every request; pause, retry, slow-down, sprints, log reused |
+| M15-T08 | Panel: Lookup screen, stage, group and field ticks, login warning, estimate, run counts | 4 h | [x] "Lookup by ID" on every panel screen of an e-GP tab |
+| M15-T09 | Workbook: About and Data, one row per Tender ID | 4 h | [x] |
+| M15-T10 | Fake portal by ID (notice only, awarded, with experience, several contracts, LTM logged out, refused, unknown ID); browser test end to end | 3 h | [x] 2 browser tests, logged out and in |
 
 **L2 — Mode B, APP IDs** (after T03 has chosen the route)
 
@@ -785,6 +785,7 @@ Whichever route finds the tender, **the notice is then opened and its App ID and
 
 **Total:** L0 3 h with the owner; L1 about 22 h (3 working days); L2 about 10 h; L3 about 5 h.
 
+- **Automated status (2026-12-05):** AT1–AT6 built and passing in `tests/unit/lookup.test.js`; the whole journey in `tests/e2e/lookup.spec.js`.
 - **Automated:** M15-AT1 input reading: mixed separators, repeats, non-numbers, 1,000 IDs · M15-AT2 a tender at every stage of life (notice only, contract, experience, cancelled, several contracts) gives the right result per stage · M15-AT3 stopping and resuming mid-journey loses and repeats nothing · M15-AT4 a package is matched by Package No., never by position · M15-AT5 logged out, an LTM tender reads "Hidden when logged out" for Tender and APP and still has its Contract · M15-AT6 the estimate for 100 and 1,000 IDs, and the batch-size suggestion over 6 hours.
 - **Manual:**
   - [ ] M15-MC1 The owner gives 5 Tender IDs at different stages and checks each column group against the portal
@@ -1041,6 +1042,7 @@ Append one line per working block. Demo and feedback dates matter contractually 
 | 2026-11-23 | — | D80, release | **Owner checked v0.13.1: "seems ok".** Release made: `npm run package` → `release/PDMS_v0.13.1.zip` (278 KB, git-ignored, home PC). | Next: plan the future builds with the owner (D78), starting from M15's open gap. |
 | 2026-12-04 | — | D81, D82; M15-T01 | **Owner: "I am the ToR" (D81)**; ToR-deviation warnings stop. **Owner answered M15's four live questions (D82):** ID-only searches work; an LTM notice doesn't open logged out; Flow 5 by Tender ID is moderately slow; logged in, Flows 4 and 5 search outside the department. **M15 planned in detail** (§7 M15): Mode A (Tender IDs) first, Mode B (APP IDs) after a route study, then a Trace each tender tick on Flow 2–5 runs for D59 and the D61 study types. Found in the code: one e-GP tab can already search every flow; the notice's hidden id equals the Tender ID. | Owner: give 3 Tender IDs (awarded with experience, LTM, not yet awarded) for M15-T02, and 2–3 APP IDs for M15-T03. |
 | 2026-12-04 | — | M15-T02, M15-T03; D83 | **M15 live study, logged in, through PDMS's own agent on the owner's tab** (`tools/recon/live-lookup.js`, self-runs 23–26, 144 requests, no block, logged in throughout). **Mode A works end to end:** 6 of 6 tenders found by Tender ID alone, any status; notices read with 0 unknown labels; App ID and Package link to the APP package in 6 of 6 once every page of a 154-package APP is read; contracts and experience found where they exist. **Mode B route: the owner's (D61) found 3 of 3**, one same-title row each; Package No. routes and the quick search found 0–1 of 3. Insights 96–102. | Build L1 Mode A (M15-T04 to T10). |
+| 2026-12-05 | — | M15-T04 to T10, AT1–AT6; D84 | **Lookup by Tender ID built (v0.14.0, profile 1.8.0).** "Lookup by ID" opens from any e-GP page in the panel's tab: paste IDs (commas, spaces, lines or an Excel column; repeats and non-IDs listed), tick stages APP, Tender, Contract, Experience, open a stage to its groups (the search's result row, then the detail page's clusters) and fields; login state asked of the portal, with a warning logged out; estimate and batch size over 6 hours. The run saves after every request; Pause, Resume, sprints, slow-down and the Activity log work as on other runs, one log line per ID. File: About, then Data with one row per ID in pasted order, a coloured column group per stage starting with its result, and a "how many" count for Contract and Experience. Fake portal gained linked tenders. 406 unit tests (19 new), 44 browser tests (2 new) pass. Not yet run live. | Owner: M15-MC1, 5 real Tender IDs at different stages. Then L2 Mode B (APP IDs). |
 
 **Milestone record**
 
@@ -1059,12 +1061,12 @@ Append one line per working block. Demo and feedback dates matter contractually 
 
 ### ▶ Resume here (updated 2026-12-04)
 
-**Where we are.** Build **v0.13.1**. Every flow has run live through PDMS, logged out and logged in; a one-hour run (1,191 detail pages) finished clean; the owner's recovery checks passed (network cut, Chrome closed, logged out mid-run). Built: side panel, live filters, office picker and hierarchy editor, size check and estimate, checkerboard, list and detail collection, Flow 1's 8 combinations, save and resume, sprints and slowing down, activity log, 30-day clean-up, Excel files, and `npm run package` (a zip with an install guide for the client).
+**Where we are.** Build **v0.14.0**: Lookup by Tender ID (M15 Mode A) built, not yet checked live by the owner. Every flow has run live through PDMS, logged out and logged in; a one-hour run (1,191 detail pages) finished clean; the owner's recovery checks passed (network cut, Chrome closed, logged out mid-run). Built: side panel, live filters, office picker and hierarchy editor, size check and estimate, checkerboard, list and detail collection, Flow 1's 8 combinations, save and resume, sprints and slowing down, activity log, 30-day clean-up, Excel files, and `npm run package` (a zip with an install guide for the client).
 
 **Next, in the owner's order (2026-11-23):**
 1. **Health check** after 11 days away: `npm run verify`, `npm run e2e`, then one small live search through PDMS on the owner's own tab.
 2. **New work: Flow 1 sheets by row type (D80).** [x] Built in v0.13.0; owner's live check "seems ok". [x] v0.13.1: one Total sheet per budget (`Dev_Total`, `Rev_Total`, `Own_Total`). [x] Owner checked 0.13.1; released as `PDMS_v0.13.1.zip`.
-3. **Plan the future builds with the owner (D78):** [x] M15 Lookup by ID planned in detail (§7 M15, D82), owner's choice to work on next. [x] M15-T02, T03 live study done (D83). **Next: build L1 Mode A (M15-T04 to T10).** Presets and history come after M15.
+3. **Plan the future builds with the owner (D78):** [x] M15 Lookup by ID planned in detail (§7 M15, D82), owner's choice to work on next. [x] M15-T02, T03 live study done (D83). [x] L1 Mode A built, v0.14.0 (2026-12-05). **Next: the owner's live check M15-MC1, then L2 Mode B (M15-T11 to T14).** Presets and history come after M15.
 4. **M11-T02–T04 change report.** Agreed in principle with the owner: report each selector as found or missing. The profile has one selector per item and no backups, so "degraded" doesn't arise yet. Copy the page fingerprints from `tests/fixtures/manifest.json` into `profiles/`, so the installed PDMS has a "before" to compare with. A changed fingerprint means "look closer"; a missing selector means stop.
 5. **M11-T09, T05, T06 hidden Dev screen.** The owner runs the hash tool and gives only the hash (Q7).
 6. **M11-T07** repairs with one-click undo, and their audit log (M12-T04).

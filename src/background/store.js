@@ -50,6 +50,13 @@ export function createStore() {
       if (row) tx.store.put({ ...row, ...change, pending: 0 });
       await tx.done;
     },
+    /** Changes a row and keeps the rest of it; `pending` changes only if the change says so. */
+    updateRow: async (runId, key, change) => {
+      const tx = (await db()).transaction('rows', 'readwrite');
+      const row = await tx.store.get([runId, key]);
+      if (row) tx.store.put({ ...row, ...change });
+      await tx.done;
+    },
     allRows: async (runId) => (await db()).getAllFromIndex('rows', 'order', IDBKeyRange.bound([runId], [runId, []])),
     deleteRun: async (runId) => {
       const handle = await db();

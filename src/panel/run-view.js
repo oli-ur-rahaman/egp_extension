@@ -4,6 +4,7 @@
 import { estimate, progressOf, timeLeft } from '../shared/estimate.js';
 import { clock } from '../shared/run-log.js';
 import { KEEP_FINISHED_DAYS } from '../shared/retention.js';
+import { resultText } from '../shared/lookup.js';
 import { h, icon } from './icons.js';
 import { banner } from './view.js';
 
@@ -185,6 +186,17 @@ export function renderRun(run, actions, flowName) {
     if (run.stats.emptyReports) numbers.push(['Reports with no figures', n(run.stats.emptyReports)]);
     // What the file will hold, so the choice made before Start can be seen (owner, 2026-11-11).
     numbers.push(['In the file', `${(run.tables ?? ['Development', 'Revenue', 'Own Fund']).join(', ')}; ${{ all: 'National and International', national: 'National only', international: 'International only' }[run.scope ?? 'all']}; ${run.rowsMode === 'nonzero' ? 'rows with a number' : 'all rows'}`]);
+  } else if (run.lookup) {
+    // M15: how many IDs are done, and what each ticked stage has found so far.
+    const { cfg, tally, done, total } = run.lookup;
+    numbers.push([`${cfg.inputPlural} traced`, `${n(done)} of ${n(total)}`]);
+    for (const stage of cfg.stages.filter((s) => s.ticked)) {
+      const counts = Object.entries(tally[stage.id] ?? {}).sort((a, b) => b[1] - a[1]).map(([result, c]) => `${resultText(stage.id, result)} ${n(c)}`);
+      if (counts.length) numbers.push([stage.name, counts.join(' · ')]);
+    }
+    numbers.push(['Detail pages read', n(run.stats.detailDone)]);
+    if (run.stats.refused) numbers.push(['Refused by the portal', n(run.stats.refused)]);
+    if (run.stats.detailFailed) numbers.push(["Couldn't read", n(run.stats.detailFailed)]);
   } else {
     numbers.push(['Rows collected', run.expected ? `${n(run.stats.rows)} of ${n(run.expected)}` : n(run.stats.rows)]);
     if (run.searches && run.phase === 'list' && run.status !== 'finished') numbers.push(['Office', `${n(run.searchIndex + 1)} of ${n(run.searches.length)}: ${run.searches[run.searchIndex].labels.office}`]);
