@@ -1,7 +1,7 @@
 {
   "$comment": "Site Profile: everything the tool knows about the portal. Evidence: docs/recon/. Decisions (D#): docs/PROJECT_PLAN.md section 8. Selectors and cell splits are proven against saved pages in stage B2.",
   "site": { "host": "www.eprocure.gov.bd", "baseUrl": "https://www.eprocure.gov.bd", "language": "English" },
-  "profileVersion": "1.9.0",
+  "profileVersion": "1.10.0",
   "capturedAt": "2026-11-06",
   "pageStates": {
     "loginForm": "#txtPassword",
@@ -70,6 +70,35 @@
     "order": ["tender", "app", "contract", "experience"],
     "maxPages": 30,
     "maxRecords": 10,
+    "appMode": {
+      "$comment": "M15 L2, Lookup by APP ID (D57, insight 111, insight 112, D86). Each APP's search lists its packages; each package's page gives the facts its tender shares. No visible page links a package to its Tender ID, so each package's tender is searched on the eTender page with every exact fact as a filter, the candidates are ranked by title and date, and a candidate counts only when its notice names the same App ID and Package No. If none matches, the next attempt widens the search. Logged out, LTM and RFQ tenders are hidden, so those packages are left out (D86).",
+      "input": { "name": "APP ID", "plural": "APP IDs", "pattern": "^[0-9]{3,9}$" },
+      "appStage": "app",
+      "appFilter": "app_id",
+      "appIdKey": "app_id",
+      "packageNoKey": "package_no",
+      "methodKey": "procurement_method",
+      "tenderStage": "tender",
+      "department": { "requestField": "departmentId", "list": "organization", "known": { "Public Works Department": "21" }, "note": "PWD is 21 (flow-3 notes, route d). Its offices come from profiles/pwd-offices.json, matched by the APP's Procuring Entity. Another department is searched without department and office." },
+      "office": { "requestField": "office", "list": "procuring_entity" },
+      "facts": [
+        { "requestField": "procNature", "list": "procurement_nature", "values": { "Goods": "1", "Works": "2", "Service": "3", "Services": "3", "Physical Services": "4" } },
+        { "requestField": "procMethod", "list": "procurement_method", "values": { "RFQ": "1", "OTM": "2", "LTM": "3", "TSTM": "5", "QCBS": "6", "LCS": "7", "SFB": "8", "DC": "9", "SBCQ": "10", "SSS": "11", "IC": "12", "CSO": "13", "DPM": "14", "OSTETM": "15", "RFQU": "16", "RFQL": "17" } },
+        { "requestField": "procType", "detail": "procurement_type", "values": { "NCT": "NCT", "ICT": "ICT" } },
+        { "requestField": "budgetType", "detail": "budget_type", "values": { "Development": "Development", "Revenue": "Revenue", "Own Fund": "Own Fund" } }
+      ],
+      "dates": { "from": "pubDtFrm", "to": "pubDtTo", "around": "expected_advertisement", "year": "financial_year" },
+      "attempts": [
+        { "days": [-120, 240], "note": "Every fact, published from 120 days before the planned advertisement to 240 after" },
+        { "days": null, "titleOnly": true, "note": "Every fact, any date: plans slip. Only tenders whose title resembles the package's are opened" },
+        { "days": [-120, 240], "drop": ["procMethod"], "titleOnly": true, "note": "Without the method, in case it changed after the APP. Only resembling titles are opened" }
+      ],
+      "rank": { "title": "title", "packageTitle": "package_description", "published": "publishing_datetime" },
+      "proof": { "appId": "app_id", "package": "package" },
+      "maxNotices": 8,
+      "keepCandidates": 20,
+      "leftOutLoggedOut": ["LTM", "RFQ", "RFQU", "RFQL"]
+    },
     "stages": [
       {
         "id": "app",

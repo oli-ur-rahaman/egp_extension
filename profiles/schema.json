@@ -46,6 +46,83 @@
         "order": { "$ref": "#/$defs/strings" },
         "maxPages": { "type": "integer", "minimum": 1 },
         "maxRecords": { "type": "integer", "minimum": 1 },
+        "appMode": {
+          "type": "object",
+          "description": "M15 L2: Lookup by APP ID (insight 112, D86)",
+          "required": ["input", "appStage", "appFilter", "appIdKey", "packageNoKey", "methodKey", "tenderStage", "facts", "dates", "attempts", "rank", "proof", "maxNotices", "keepCandidates", "leftOutLoggedOut"],
+          "additionalProperties": false,
+          "properties": {
+            "$comment": { "type": "string" },
+            "input": {
+              "type": "object",
+              "required": ["name", "plural", "pattern"],
+              "additionalProperties": false,
+              "properties": { "name": { "type": "string" }, "plural": { "type": "string" }, "pattern": { "type": "string" } }
+            },
+            "appStage": { "type": "string" },
+            "appFilter": { "type": "string" },
+            "appIdKey": { "type": "string" },
+            "packageNoKey": { "type": "string" },
+            "methodKey": { "type": "string" },
+            "tenderStage": { "type": "string" },
+            "department": {
+              "type": "object",
+              "required": ["requestField", "list", "known"],
+              "additionalProperties": false,
+              "properties": { "requestField": { "type": "string" }, "list": { "type": "string" }, "known": { "type": "object", "additionalProperties": { "type": "string" } }, "note": { "type": "string" } }
+            },
+            "office": {
+              "type": "object",
+              "required": ["requestField", "list"],
+              "additionalProperties": false,
+              "properties": { "requestField": { "type": "string" }, "list": { "type": "string" } }
+            },
+            "facts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["requestField", "values"],
+                "additionalProperties": false,
+                "properties": { "requestField": { "type": "string" }, "list": { "type": "string" }, "detail": { "type": "string" }, "values": { "type": "object", "additionalProperties": { "type": "string" } } }
+              }
+            },
+            "dates": {
+              "type": "object",
+              "required": ["from", "to", "around", "year"],
+              "additionalProperties": false,
+              "properties": { "from": { "type": "string" }, "to": { "type": "string" }, "around": { "type": "string" }, "year": { "type": "string" } }
+            },
+            "attempts": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["days"],
+                "additionalProperties": false,
+                "properties": {
+                  "days": { "type": ["array", "null"], "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+                  "drop": { "$ref": "#/$defs/strings" }, "titleOnly": { "type": "boolean" },
+                  "note": { "type": "string" }
+                }
+              }
+            },
+            "rank": {
+              "type": "object",
+              "required": ["title", "packageTitle", "published"],
+              "additionalProperties": false,
+              "properties": { "title": { "type": "string" }, "packageTitle": { "type": "string" }, "published": { "type": "string" } }
+            },
+            "proof": {
+              "type": "object",
+              "required": ["appId", "package"],
+              "additionalProperties": false,
+              "properties": { "appId": { "type": "string" }, "package": { "type": "string" } }
+            },
+            "maxNotices": { "type": "integer", "minimum": 1 },
+            "keepCandidates": { "type": "integer", "minimum": 1 },
+            "leftOutLoggedOut": { "$ref": "#/$defs/strings" }
+          }
+        },
         "stages": {
           "type": "array",
           "minItems": 1,

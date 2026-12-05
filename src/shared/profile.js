@@ -49,6 +49,7 @@ function isType(v, t) {
   if (t === 'array') return Array.isArray(v);
   if (t === 'object') return isObject(v);
   if (t === 'integer') return Number.isInteger(v);
+  if (t === 'null') return v === null;
   return typeof v === t;
 }
 
@@ -248,6 +249,29 @@ function checkLookup(profile) {
     }
     if (stage.needsFound && !stageIds.includes(stage.needsFound)) problems.push(`lookup: stage "${stage.id}" needsFound names stage "${stage.needsFound}", which doesn't exist`);
     else if (stage.needsFound && order.indexOf(stage.needsFound) > order.indexOf(stage.id)) problems.push(`lookup: stage "${stage.id}" needs stage "${stage.needsFound}", which comes after it in order`);
+  }
+  // M15 L2: every field the APP mode reads must exist on the page it reads it from, and every filter it fills on the search.
+  const mode = profile.lookup.appMode;
+  if (mode) {
+    const appFlow = stageIds.includes(mode.appStage) ? flowOf(mode.appStage) : null;
+    const tenderFlow = stageIds.includes(mode.tenderStage) ? flowOf(mode.tenderStage) : null;
+    if (!appFlow) problems.push(`lookup.appMode: appStage "${mode.appStage}" isn't a stage`);
+    if (!tenderFlow) problems.push(`lookup.appMode: tenderStage "${mode.tenderStage}" isn't a stage`);
+    if (appFlow && tenderFlow) {
+      const requestFields = tenderFlow.filters.flatMap((/** @type {any} */ f) => (f.parts ? f.parts.map((/** @type {any} */ p) => p.requestField) : [f.requestField]));
+      if (!appFlow.filters.find((/** @type {any} */ f) => f.id === mode.appFilter)?.requestField) problems.push(`lookup.appMode: appFilter "${mode.appFilter}" isn't a filter of the APP flow`);
+      const appList = [mode.appIdKey, mode.packageNoKey, mode.methodKey, mode.rank.packageTitle, mode.department?.list, mode.office?.list, ...mode.facts.map((/** @type {any} */ f) => f.list)].filter(Boolean);
+      for (const key of appList) if (!listKeys(appFlow).includes(key)) problems.push(`lookup.appMode: "${key}" isn't a list key of the APP flow`);
+      const appDetail = [mode.dates.around, mode.dates.year, ...mode.facts.map((/** @type {any} */ f) => f.detail)].filter(Boolean);
+      for (const key of appDetail) if (!detailIds(appFlow).includes(key)) problems.push(`lookup.appMode: "${key}" isn't a detail field of the APP flow`);
+      for (const key of [mode.rank.title, mode.rank.published]) if (!listKeys(tenderFlow).includes(key)) problems.push(`lookup.appMode: "${key}" isn't a list key of the tender flow`);
+      for (const key of [mode.proof.appId, mode.proof.package]) if (!detailIds(tenderFlow).includes(key)) problems.push(`lookup.appMode: "${key}" isn't a detail field of the tender flow`);
+      const sent = [mode.dates.from, mode.dates.to, mode.department?.requestField, mode.office?.requestField, ...mode.facts.map((/** @type {any} */ f) => f.requestField)].filter(Boolean);
+      for (const field of sent) if (!requestFields.includes(field)) problems.push(`lookup.appMode: "${field}" isn't a request field of the tender search`);
+      for (const fact of mode.facts) if (!fact.list === !fact.detail) problems.push(`lookup.appMode: the fact for "${fact.requestField}" needs either list or detail`);
+      const factFields = mode.facts.map((/** @type {any} */ f) => f.requestField);
+      for (const attempt of mode.attempts) for (const field of attempt.drop ?? []) if (!factFields.includes(field)) problems.push(`lookup.appMode: an attempt drops "${field}", which isn't a fact`);
+    }
   }
   return problems;
 }

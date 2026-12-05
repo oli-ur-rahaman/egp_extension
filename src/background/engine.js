@@ -52,7 +52,7 @@ function mergeLog(mine = [], theirs = [], since = 0) {
   return [...theirs, ...mine.filter((e) => e.at >= since && !seen.has(`${e.at}|${e.text}`))].sort((a, b) => a.at - b.at);
 }
 
-import { applyDetail, applyList, nextStep, rowSummary, settle } from '../shared/lookup.js';
+import { PLAN, applyDetail, applyList, applyPlan, applyTenderDetail, applyTenderList, nextPlanStep, nextStep, packageRows, retryTender, rowSummary, settle } from '../shared/lookup.js';
 
 export class TabGone extends Error {}
 export class NetworkError extends Error {}
@@ -136,7 +136,9 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
     run.reason = null;
     run.stats.rows = await store.countRows(run.id);
     const st = run.stats;
-    const parts = run.lookup ? [`${count(run.lookup.done)} of ${count(run.lookup.total)} ${run.lookup.cfg.inputPlural} traced`] : [plural(st.rows, 'row')];
+    const parts = !run.lookup ? [plural(st.rows, 'row')] : run.lookup.cfg.mode === 'app'
+      ? [`${count(run.lookup.done)} of ${count(run.lookup.packages ?? 0)} packages traced, from ${count(run.lookup.total)} ${run.lookup.total === 1 ? run.lookup.cfg.inputName : run.lookup.cfg.inputPlural}`]
+      : [`${count(run.lookup.done)} of ${count(run.lookup.total)} ${run.lookup.cfg.inputPlural} traced`];
     if (run.offices) parts.push(`${count(run.officeIndex)} of ${plural(run.offices.length, 'report')} read`);
     if (run.clusters.length || run.lookup) parts.push(`${count(st.detailDone)} detail ${st.detailDone === 1 ? 'page' : 'pages'} read`);
     if (st.detailFailed) parts.push(`${count(st.detailFailed)} couldn't be read`);
@@ -332,10 +334,43 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         run.lookup.pass += 1;
         run.lookup.cursor = -1;
         const next = cfg.stages.find((x) => x.id === cfg.order[run.lookup.pass]);
-        if (next) note(run, 'info', `${next.name} stage, for all ${count(run.lookup.total)} ${run.lookup.total === 1 ? cfg.inputName : cfg.inputPlural}.`);
+        if (next) note(run, 'info', run.lookup.packages === undefined
+          ? `${next.name} stage, for all ${count(run.lookup.total)} ${run.lookup.total === 1 ? cfg.inputName : cfg.inputPlural}.`
+          : `${next.name} stage, for all ${count(run.lookup.packages)} ${run.lookup.packages === 1 ? 'package' : 'packages'}.`);
         continue;
       }
-      const step = nextStep(row, cfg, stageId);
+      // APP mode's first pass: each APP ID's list, every page, then one row per package (M15 L2).
+      if (stageId === PLAN) {
+        if (row.kind !== 'appId') {
+          run.lookup.cursor = row.seq;
+          continue;
+        }
+        const step = nextPlanStep(row, cfg);
+        const result = await timed(run, 'list', () => transport.list(run, step.page, run.size, step.fields, step.flowId));
+        if (result.outcome !== 'OK' && result.outcome !== 'EMPTY') {
+          if (await handleBad(run, result)) return;
+          await pause(run, 'shape', `${PAUSE_TEXT.shape} ${result.reason ?? ''}`.trim());
+          return;
+        }
+        applyPlan(row, step, result, cfg);
+        if (row.plan.done) {
+          const packages = packageRows(row, cfg);
+          await store.addRows(run.id, packages);
+          await store.updateRow(run.id, row.key, { plan: { ...row.plan, packages: [] }, pending: 0, count: packages.length });
+          run.lookup.cursor = row.seq;
+          run.lookup.steps = (run.lookup.steps ?? 0) + 1;
+          run.lookup.packages = (run.lookup.packages ?? 0) + packages.length;
+          const tally = (run.lookup.tally[PLAN] ??= {});
+          tally[row.plan.result] = (tally[row.plan.result] ?? 0) + 1;
+          note(run, 'info', packages.length ? `APP ${row.key}: ${count(packages.length)} ${packages.length === 1 ? 'package' : 'packages'}.` : `APP ${row.key}: not found, or no packages.`);
+          run.stats.rows = run.lookup.packages;
+        } else {
+          await store.updateRow(run.id, row.key, { plan: row.plan });
+        }
+        return;
+      }
+      const seen = (run.lookup.seen ??= {});
+      const step = nextStep(row, cfg, stageId, seen);
       if (!step) {
         run.lookup.cursor = row.seq;
         run.lookup.steps = (run.lookup.steps ?? 0) + 1;
@@ -355,20 +390,49 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         await store.updateRow(run.id, row.key, { lk: row.lk });
         continue;
       }
+      const byPackage = !!cfg.stages.find((x) => x.id === step.stage)?.byPackage;
+      if (step.kind === 'retry') {
+        retryTender(row, step);
+        await store.updateRow(run.id, row.key, { lk: row.lk });
+        continue;
+      }
       if (step.kind === 'list') {
+        // A search several packages share is asked once: its answer is kept as a row of its own (M15 L2).
+        const cacheKey = step.share ? `cache:${step.flowId}:${JSON.stringify(step.fields)}:${step.page}` : null;
+        const cached = cacheKey ? await store.getRow(run.id, cacheKey) : null;
+        if (cached) {
+          applyTenderList(row, step, cached.answer, cfg);
+          await store.updateRow(run.id, row.key, { lk: row.lk });
+          continue;
+        }
         const result = await timed(run, 'list', () => transport.list(run, step.page, run.size, step.fields, step.flowId));
         if (result.outcome !== 'OK' && result.outcome !== 'EMPTY') {
           if (await handleBad(run, result)) return;
           await pause(run, 'shape', `${PAUSE_TEXT.shape} ${result.reason ?? ''}`.trim());
           return;
         }
-        applyList(row, step, result, cfg);
+        if (byPackage) {
+          if (cacheKey) await store.addRows(run.id, [{ key: cacheKey, kind: 'cache', pending: 0, answer: { empty: !!result.empty, totalPages: result.totalPages, rows: (result.rows ?? []).map((r) => ({ key: r.key, values: r.values, open: r.open })) } }]);
+          applyTenderList(row, step, result, cfg);
+        } else {
+          applyList(row, step, result, cfg);
+        }
         await store.updateRow(run.id, row.key, { lk: row.lk });
         return;
       }
-      const result = await timed(run, 'detail', () => transport.detail(run, { key: row.key, open: step.open }, step.flowId));
+      // A notice is opened once: a later package it might belong to reads the kept answer (M15 L2).
+      const noticeKey = byPackage ? `cache:${step.flowId}:notice:${step.key}` : null;
+      const kept = noticeKey ? await store.getRow(run.id, noticeKey) : null;
+      if (kept) {
+        applyTenderDetail(row, step, { ...kept.answer, kept: true }, cfg, seen);
+        await store.updateRow(run.id, row.key, { lk: row.lk });
+        continue;
+      }
+      const result = await timed(run, 'detail', () => transport.detail(run, { key: step.key ?? row.key, open: step.open }, step.flowId));
       if (await handleBad(run, result)) return;
-      applyDetail(row, step, result);
+      if (noticeKey && result.outcome === 'OK') await store.addRows(run.id, [{ key: noticeKey, kind: 'cache', pending: 0, answer: { outcome: 'OK', values: result.values, lots: result.lots } }]);
+      if (byPackage) applyTenderDetail(row, step, result, cfg, seen);
+      else applyDetail(row, step, result);
       await store.updateRow(run.id, row.key, { lk: row.lk });
       const name = cfg.stages.find((x) => x.id === step.stage)?.name ?? step.stage;
       if (result.outcome === 'OK') {
@@ -540,19 +604,21 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         slow: null,
         stats: { rows: 0, detailTotal: 0, detailDone: 0, detailFailed: 0, refused: 0, multiLot: 0 },
         log: [],
-        lookup: plan.lookup ? { cfg: plan.lookup.cfg, total: plan.lookup.ids.length, done: 0, pass: 0, cursor: -1, steps: 0, tally: {}, repeats: plan.lookup.repeats ?? 0, bad: plan.lookup.bad ?? [] } : null,
+        lookup: plan.lookup ? { cfg: plan.lookup.cfg, total: plan.lookup.ids.length, done: 0, pass: 0, cursor: -1, steps: 0, tally: {}, seen: {}, repeats: plan.lookup.repeats ?? 0, bad: plan.lookup.bad ?? [] } : null,
       };
       const login = plan.loggedIn === true ? ' Logged in.' : plan.loggedIn === false ? ' Logged out.' : '';
       note(run, 'info', plan.lookup
-        ? `Started: ${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural} to trace, stage by stage: ${plan.lookup.cfg.order.map((id) => plan.lookup.cfg.stages.find((x) => x.id === id).name).join(', ')}.${login}`
+        ? `Started: ${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural} to trace, stage by stage: ${plan.lookup.cfg.order.map((id) => plan.lookup.cfg.stages.find((x) => x.id === id)?.name ?? "the APP's packages").join(', ')}.${login}`
         : plan.offices
         ? `Started: ${plural(plan.offices.length, 'report')} to read.${login}`
         : `Started: ${plural(plan.rows ?? 0, 'row')} on ${plural(plan.totalPages ?? 1, 'list page')}${plan.searches ? `, ${count(plan.searches.length)} offices searched one at a time` : ''}; ${run.clusters.length ? 'with detail pages' : 'list only'}.${login}`);
       if (plan.lookup) {
-        await store.addRows(run.id, plan.lookup.ids.map((id) => ({ key: id, pending: 1, lk: {} })));
-        run.stats.rows = plan.lookup.ids.length;
+        const app = plan.lookup.cfg.mode === 'app';
+        await store.addRows(run.id, plan.lookup.ids.map((id) => (app ? { key: id, kind: 'appId', pending: 1, plan: { packages: [] } } : { key: id, pending: 1, lk: {} })));
+        run.stats.rows = app ? 0 : plan.lookup.ids.length;
         const first = plan.lookup.cfg.stages.find((x) => x.id === plan.lookup.cfg.order[0]);
-        note(run, 'info', `${first.name} stage, for all ${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural}.`);
+        const many = plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural;
+        note(run, 'info', first ? `${first.name} stage, for all ${count(plan.lookup.ids.length)} ${many}.` : `Reading the packages of ${count(plan.lookup.ids.length)} ${many}.`);
       }
       await store.saveRun(run);
       onChange(run);

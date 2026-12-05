@@ -47,6 +47,13 @@ export function estimate({ pacing, listRequests, detailRequests }) {
 export function timeLeft(run) {
   if (run.requests < 3 || run.status !== 'running') return null;
   // M15, D85: from the time each ID's stage has taken so far, over the stages still to go.
+  if (run.lookup?.cfg.mode === 'app') {
+    // M15 L2: the packages are known once the APP lists are read; until then, no time can be given.
+    if (!run.lookup.pass) return null;
+    const all = run.lookup.total + (run.lookup.packages ?? 0) * (run.lookup.cfg.order.length - 1);
+    const steps = run.lookup.steps ?? 0;
+    return steps ? roundTime(((run.activeMs / steps) * Math.max(0, all - steps)) / 1000) : null;
+  }
   if (run.lookup) {
     const all = run.lookup.total * run.lookup.cfg.order.length;
     const steps = run.lookup.steps ?? 0;
@@ -65,6 +72,14 @@ export function timeLeft(run) {
 export function progressOf(run) {
   if (run.phase === 'done' && run.status !== 'stopped') return 1;
   if (run.offices) return run.officeIndex / Math.max(1, run.offices.length);
+  if (run.lookup?.cfg.mode === 'app') {
+    // Reading the APP lists is the first 5%; the packages' stages the rest.
+    const { total, packages = 0, steps = 0, pass = 0 } = run.lookup;
+    if (!total) return 0;
+    if (!pass) return Math.min(0.05, (0.05 * steps) / total);
+    const rest = packages * (run.lookup.cfg.order.length - 1);
+    return rest ? Math.min(1, 0.05 + (0.95 * (steps - total)) / rest) : 1;
+  }
   if (run.lookup) return run.lookup.total ? Math.min(1, (run.lookup.steps ?? 0) / (run.lookup.total * run.lookup.cfg.order.length)) : 0;
   const details = run.clusters.length ? run.expected ?? run.stats.rows : 0;
   const listPages = Math.max(1, run.totalPages);

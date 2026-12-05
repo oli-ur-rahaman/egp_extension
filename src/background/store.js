@@ -44,6 +44,8 @@ export function createStore() {
       const range = IDBKeyRange.bound([runId, 1], [runId, 1, []]);
       return (await db()).getFromIndex('rows', 'pending', range);
     },
+    /** M15 L2: one row by its key, such as a search answer kept for the packages that share it. */
+    getRow: async (runId, key) => (await db()).get('rows', [runId, key]),
     /** M15, D85: the next waiting row after row number `seq`, so a lookup can go through all rows once per stage. */
     nextPendingAfter: async (runId, seq) => {
       const range = IDBKeyRange.bound([runId, 1, seq], [runId, 1, []], true);

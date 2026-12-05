@@ -8,6 +8,9 @@
 import { estimate } from './estimate.js';
 
 const HOUR = 3600;
+const DAY = 86400000;
+/** APP mode's first pass: each APP ID's list, read into one row per package. */
+export const PLAN = 'plan';
 
 /** What a stage's result means, in the file's words. 'none' reads differently per stage. */
 const RESULT_TEXT = {
@@ -17,14 +20,19 @@ const RESULT_TEXT = {
   failed: "Couldn't read",
   notReached: 'Not reached',
   skipped: 'Not checked',
+  leftOut: 'Left out',
 };
 const NONE_TEXT = { tender: 'Not found', app: 'Not found', contract: 'None yet', experience: 'None' };
 
-/** @param {string} stageId @param {string} result @param {string} [why] why a stage was not checked: the tender's Status, or "no contract" */
-export const resultText = (stageId, result, why) => {
-  if (result === 'none') return NONE_TEXT[stageId] ?? 'None';
+/**
+ * @param {string} stageId @param {string} result
+ * @param {string} [why] why a stage was not checked or left out: the tender's Status, "no contract", "LTM, needs login"
+ * @param {boolean} [byPackage] APP mode's Tender stage, where none found reads "No tender found"
+ */
+export const resultText = (stageId, result, why, byPackage) => {
+  if (result === 'none') return byPackage ? 'No tender found' : NONE_TEXT[stageId] ?? 'None';
   const text = RESULT_TEXT[result] ?? '';
-  return result === 'skipped' && why ? `${text}: ${why}` : text;
+  return (result === 'skipped' || result === 'leftOut') && why ? `${text}: ${why}` : text;
 };
 
 const digits = (v) => String(v ?? '').replace(/\D/g, '');
@@ -75,15 +83,20 @@ export function stageGroups(profile, stage) {
 /**
  * What a run needs, worked out once at Start and kept on the run, so the engine needs no profile.
  * A stage another one reads from is run even if not ticked (APP needs the notice), but only ticked stages go in the file.
+ * M15 L2: with mode 'app', the input is APP IDs. The APP and Tender stages always run: the APP lists the packages, the
+ * Tender stage finds each package's tender (insight 112). `extra` brings what the engine can't read itself.
  * @param {any} profile
- * @param {{ ticked: string[], chosen: string[] }} choice
+ * @param {{ ticked: string[], chosen: string[], mode?: 'tender' | 'app' }} choice
  * @param {Record<string, Record<string, string>>} base each flow's blank search, as its page would send it
+ * @param {{ offices?: Record<string, string>, today?: number, loggedIn?: boolean }} [extra] PWD's office IDs by name; today; the login state
  */
-export function lookupConfig(profile, { ticked: tickedIn, chosen: chosenIn }, base) {
+export function lookupConfig(profile, { ticked: tickedIn, chosen: chosenIn, mode = 'tender' }, base, extra = {}) {
   const section = profile.lookup;
+  const appMode = mode === 'app' ? section.appMode : null;
   const byId = Object.fromEntries(section.stages.map((s) => [s.id, s]));
+  const always = (id) => byId[id].always || (appMode && (id === appMode.appStage || id === appMode.tenderStage));
   // D85: a stage marked 'always' is run and kept whatever was ticked, and a ticked stage keeps its whole search row.
-  const ticked = section.stages.map((s) => s.id).filter((id) => tickedIn.includes(id) || byId[id].always);
+  const ticked = section.stages.map((s) => s.id).filter((id) => tickedIn.includes(id) || always(id));
   const listIds = ticked.flatMap((id) => stageGroups(profile, byId[id]).filter((g) => g.kind === 'list').flatMap((g) => g.fields.map((f) => f.id)));
   const chosen = [...new Set([...listIds, ...chosenIn.filter((c) => ticked.includes(c.split('.')[0]))])];
   const needed = new Set();
@@ -98,6 +111,10 @@ export function lookupConfig(profile, { ticked: tickedIn, chosen: chosenIn }, ba
   const stages = section.stages.filter((s) => needed.has(s.id)).map((s) => {
     const flow = profile.flows[s.flow];
     const filter = flow.filters.find((f) => f.id === s.filter);
+    if (appMode && (s.id === appMode.appStage || s.id === appMode.tenderStage)) {
+      // APP mode: the package page gives the search's facts, the notice is the proof; both are always read.
+      return { id: s.id, name: s.name, flowId: s.flow, field: filter.requestField, rowKey: s.rowKey ?? null, many: false, hiddenLoggedOut: false, from: null, match: null, detail: true, ticked: true, skipWhen: null, needsFound: null, byPackage: s.id === appMode.tenderStage };
+    }
     return {
       id: s.id,
       name: s.name,
@@ -114,12 +131,17 @@ export function lookupConfig(profile, { ticked: tickedIn, chosen: chosenIn }, ba
       needsFound: s.needsFound ?? null,
     };
   });
+  const input = appMode ? appMode.input : section.input;
+  const order = section.order.filter((id) => needed.has(id));
   return {
-    inputName: section.input.name,
-    inputPlural: section.input.plural,
-    order: section.order.filter((id) => needed.has(id)),
+    mode,
+    inputName: input.name,
+    inputPlural: input.plural,
+    // APP mode: first the 'plan' pass, which lists each APP's packages; then the APP stage before the Tender stage.
+    order: appMode ? [PLAN, appMode.appStage, ...order.filter((id) => id !== appMode.appStage)] : order,
     stages,
-    base: Object.fromEntries(stages.map((s) => [s.flowId, base[s.flowId] ?? {}])),
+    base: Object.fromEntries([...stages.map((s) => [s.flowId, base[s.flowId] ?? {}])]),
+    appMode: appMode ? appModeConfig(profile, appMode, extra) : null,
     maxPages: section.maxPages,
     maxRecords: section.maxRecords,
     ticked,
@@ -129,8 +151,9 @@ export function lookupConfig(profile, { ticked: tickedIn, chosen: chosenIn }, ba
 
 const stageOf = (cfg, id) => cfg.stages.find((s) => s.id === id);
 
-/** The value a stage searches by: the ID itself, or a field another stage read. */
+/** The value a stage searches by: the ID itself, the tender a package was traced to (APP mode), or a field another stage read. */
 function searchValue(row, stage) {
+  if (row.kind === 'package') return row.lk?.tender?.result === 'found' ? digits(row.lk.tender.records[0]?.key) : '';
   if (!stage.from) return row.key;
   return digits(firstDetail(row, stage.from.stage, stage.from.field));
 }
@@ -156,9 +179,15 @@ export function skipReason(row, cfg, stage) {
  * The next thing to do for one ID: a search page, a detail page, or 'settle' (record a stage's result; no request).
  * Null when every stage is done, or, given `only`, when that stage is done.
  */
-export function nextStep(row, cfg, only) {
+export function nextStep(row, cfg, only, seen = {}) {
   for (const id of only ? [only] : cfg.order) {
+    if (id === PLAN) continue;
     const stage = stageOf(cfg, id);
+    if (stage.byPackage) {
+      const step = nextTenderStep(row, cfg, stage, seen);
+      if (step) return step;
+      continue;
+    }
     const s = row.lk?.[id] ?? {};
     if (s.done) continue;
     if (!s.listDone) {
@@ -239,6 +268,8 @@ export function settle(row, step, cfg, loggedIn) {
   else if (!s.records.length) s.result = stage.hiddenLoggedOut && loggedIn === false ? 'hidden' : 'none';
   else if (!stage.detail || s.records.some((r) => r.outcome === 'ok')) s.result = 'found';
   else s.result = s.records.every((r) => r.outcome === 'refused') ? 'refused' : 'failed';
+  // APP mode: the candidates were only a means; the row keeps the tender found.
+  if (stage.byPackage) delete s.candidates;
   return row;
 }
 
@@ -247,9 +278,17 @@ export function rowSummary(row, cfg) {
   const parts = cfg.stages.filter((s) => s.ticked).map((stage) => {
     const s = row.lk?.[stage.id] ?? {};
     const n = s.records?.length ?? 0;
-    const text = resultText(stage.id, s.result, s.why).replace(/^\w/, (c) => c.toLowerCase());
+    const text = resultText(stage.id, s.result, s.why, stage.byPackage).replace(/^\w/, (c) => c.toLowerCase());
+    if (stage.byPackage && s.result === 'found') return `${stage.name} ${s.records[0].key} found`;
     return `${stage.name} ${stage.many && s.result === 'found' && n > 1 ? `${n} found` : text}`;
   });
+  if (row.kind === 'package') {
+    // APP mode: the package's tender, and what its later stages found. The APP stage is the package itself.
+    const m = cfg.appMode;
+    const no = row.lk?.[m.appStage]?.records?.[0]?.list?.[m.packageNoKey] ?? row.key;
+    const appName = stageOf(cfg, m.appStage).name;
+    return `Package ${no} of APP ${row.appId}: ${parts.filter((p) => !p.startsWith(`${appName} `)).join(', ')}.`;
+  }
   return `${cfg.inputName} ${row.key}: ${parts.join(', ')}.`;
 }
 
@@ -273,4 +312,247 @@ export function estimateLookup({ pacing, count, cfg }) {
   const fits = perId ? Math.floor((6 * HOUR) / perId) : 0;
   const batch = time.level === 'ok' || !fits ? null : fits >= 10 ? Math.floor(fits / 10) * 10 : Math.max(1, fits);
   return { ...time, requests: listRequests + detailRequests, perId, batch };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// M15 L2: Lookup by APP ID (insight 111, insight 112, D86). No page links a package to its tender, so each package's
+// tender is searched with every fact the package and its tender share, the candidates are ranked by title and date, and
+// a candidate counts only when its notice names the same App ID and Package No.
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** A day from 07-Dec-2026, 07-Dec-2026 13:30 or 07/12/2026, as UTC milliseconds; NaN when there is none. */
+export function parseDay(value) {
+  const text = String(value ?? '').trim();
+  let m = text.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[A-Za-z]*[-\s](\d{4})/);
+  if (m) {
+    const month = MONTHS.indexOf(m[2].toLowerCase());
+    return month < 0 ? NaN : Date.UTC(Number(m[3]), month, Number(m[1]));
+  }
+  m = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m ? Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1])) : NaN;
+}
+
+/** A day in the search's own format, from the profile's filter (dd/mm/yyyy). */
+function dayText(ms, format) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return format.replace('dd', pad(d.getUTCDate())).replace('mm', pad(d.getUTCMonth() + 1)).replace('yyyy', String(d.getUTCFullYear()));
+}
+
+/** APP mode's settings, worked out once at Start. `offices` is PWD's office list: ID to name. */
+function appModeConfig(profile, m, { offices = {}, today = Date.now(), loggedIn = false }) {
+  const appStage = profile.lookup.stages.find((s) => s.id === m.appStage);
+  const tenderStage = profile.lookup.stages.find((s) => s.id === m.tenderStage);
+  const tenderFlow = profile.flows[tenderStage.flow];
+  const dateFilter = tenderFlow.filters.find((f) => f.parts?.some((p) => p.requestField === m.dates.from));
+  return {
+    appStage: m.appStage,
+    tenderStage: m.tenderStage,
+    appFlow: appStage.flow,
+    appField: profile.flows[appStage.flow].filters.find((f) => f.id === m.appFilter).requestField,
+    tenderFlow: tenderStage.flow,
+    appIdKey: m.appIdKey,
+    packageNoKey: m.packageNoKey,
+    methodKey: m.methodKey,
+    department: m.department ?? null,
+    office: m.office ?? null,
+    offices: Object.fromEntries(Object.entries(offices).map(([id, name]) => [norm(name), id])),
+    facts: m.facts,
+    dates: { ...m.dates, format: dateFilter?.sendFormat ?? 'dd/mm/yyyy' },
+    attempts: m.attempts,
+    rank: m.rank,
+    proof: m.proof,
+    maxNotices: m.maxNotices,
+    keepCandidates: m.keepCandidates,
+    // D86: logged out, these tenders are hidden, so their packages aren't searched for.
+    leftOut: loggedIn ? [] : m.leftOutLoggedOut,
+    loggedIn,
+    today,
+  };
+}
+
+/** The plan pass: the next page of one APP ID's package list, or null when it is read. */
+export function nextPlanStep(row, cfg) {
+  const p = row.plan ?? {};
+  if (p.done) return null;
+  const m = cfg.appMode;
+  return { stage: PLAN, kind: 'list', flowId: m.appFlow, page: (p.page ?? 0) + 1, fields: { ...cfg.base[m.appFlow], [m.appField]: row.key } };
+}
+
+/** One page of an APP's list: its packages, every page of them (insight 98). */
+export function applyPlan(row, step, answer, cfg) {
+  const m = cfg.appMode;
+  const p = (row.plan ??= { packages: [] });
+  p.packages ??= [];
+  p.page = step.page;
+  for (const r of answer.empty ? [] : answer.rows ?? []) {
+    if (digits(r.values[m.appIdKey]) !== digits(row.key) || p.packages.some((x) => x.key === r.key)) continue;
+    p.packages.push({ key: r.key, list: r.values, open: r.open });
+  }
+  p.totalPages = answer.empty ? 0 : answer.totalPages ?? 1;
+  p.done = !!answer.empty || step.page >= p.totalPages || step.page >= cfg.maxPages;
+  if (p.done) p.result = p.packages.length ? 'found' : 'none';
+  return row;
+}
+
+/** One row per package of a listed APP, in the APP's order; its APP stage already holds the list row. */
+export function packageRows(row, cfg) {
+  const m = cfg.appMode;
+  return (row.plan?.packages ?? []).map((pk) => ({
+    key: `${row.key}/${pk.key}`,
+    kind: 'package',
+    appId: row.key,
+    pending: 1,
+    lk: { [m.appStage]: { page: 1, totalPages: 1, listDone: true, records: [{ key: pk.key, list: pk.list, open: pk.open }] } },
+  }));
+}
+
+const packageRecord = (row, m) => row.lk?.[m.appStage]?.records?.[0] ?? null;
+
+/** The planned advertisement day, or the first day of the APP's financial year when the package page has none. */
+function plannedDay(rec, m) {
+  const day = parseDay(rec.detail?.[m.dates.around]);
+  if (!Number.isNaN(day)) return day;
+  const year = String(rec.detail?.[m.dates.year] ?? '').match(/(\d{4})/);
+  return year ? Date.UTC(Number(year[1]), 6, 1) : NaN;
+}
+
+/**
+ * Insight 112: the eTender search for one package, every exact fact as a filter. Null when this attempt can't be made
+ * (it needs a date the package page didn't give).
+ */
+export function tenderSearch(row, cfg, attemptIndex) {
+  const m = cfg.appMode;
+  const rec = packageRecord(row, m);
+  const attempt = m.attempts[attemptIndex];
+  const fields = { ...cfg.base[m.tenderFlow] };
+  if (m.department) {
+    const organization = norm(rec.list?.[m.department.list]);
+    const known = Object.entries(m.department.known).find(([name]) => organization.startsWith(norm(name)));
+    if (known) {
+      fields[m.department.requestField] = known[1];
+      const office = m.office && m.offices[norm(rec.list?.[m.office.list])];
+      if (office) fields[m.office.requestField] = office;
+    }
+  }
+  for (const fact of m.facts) {
+    if (attempt.drop?.includes(fact.requestField)) continue;
+    const raw = norm(fact.list ? rec.list?.[fact.list] : rec.detail?.[fact.detail]);
+    const value = Object.entries(fact.values).find(([name]) => norm(name) === raw)?.[1];
+    if (value) fields[fact.requestField] = value;
+  }
+  if (attempt.days) {
+    const planned = plannedDay(rec, m);
+    if (Number.isNaN(planned)) return null;
+    const from = planned + attempt.days[0] * DAY;
+    const to = Math.min(m.today, planned + attempt.days[1] * DAY);
+    if (to < from) return null;
+    fields[m.dates.from] = dayText(from, m.dates.format);
+    fields[m.dates.to] = dayText(to, m.dates.format);
+  }
+  return fields;
+}
+
+/** Same title first, then the one published nearest the plan. Dates only order: plans slip. */
+export function rankCandidates(candidates, rec, m) {
+  const want = norm(rec.list?.[m.rank.packageTitle]);
+  const planned = plannedDay(rec, m);
+  const score = (c) => {
+    const title = norm(c.list?.[m.rank.title]);
+    const t = title && title === want ? 0 : title && want && (title.includes(want) || want.includes(title)) ? 1 : 2;
+    const published = parseDay(c.list?.[m.rank.published]);
+    const days = Number.isNaN(planned) || Number.isNaN(published) ? Infinity : Math.abs(published - planned) / DAY;
+    return { ...c, title: t, days };
+  };
+  return candidates.map(score).sort((a, b) => a.title - b.title || a.days - b.days);
+}
+
+/** A notice already opened for another package can be passed over when it names a different App ID or package. */
+const mayBe = (known, row, rec, m) => !known || (known.app === digits(row.appId) && packageMatches(rec.list?.[m.packageNoKey], known.pkg));
+
+/** The Tender stage of a package: search, open the best candidates' notices, widen if none is its tender. */
+function nextTenderStep(row, cfg, stage, seen) {
+  const m = cfg.appMode;
+  const s = row.lk?.[stage.id] ?? {};
+  if (s.done) return null;
+  const rec = packageRecord(row, m);
+  if (!rec) return { stage: stage.id, kind: 'settle', result: 'notReached' };
+  const method = String(rec.list?.[m.methodKey] ?? '').trim();
+  if (m.leftOut.some((x) => norm(x) === norm(method))) return { stage: stage.id, kind: 'settle', result: 'leftOut', why: `${method}, needs login` };
+  if (s.records?.some((r) => r.outcome === 'ok')) return { stage: stage.id, kind: 'settle' };
+  const attempt = s.attempt ?? 0;
+  const last = attempt + 1 >= m.attempts.length;
+  if (!s.listDone) {
+    const fields = tenderSearch(row, cfg, attempt);
+    if (!fields) return last ? { stage: stage.id, kind: 'settle' } : { stage: stage.id, kind: 'retry' };
+    return { stage: stage.id, kind: 'list', flowId: stage.flowId, page: (s.page ?? 0) + 1, fields, share: true };
+  }
+  if ((s.opened ?? 0) < m.maxNotices) {
+    const tried = s.tried ?? [];
+    // A wider search's candidates are opened only when their title resembles the package's: it holds many tenders.
+    const titleOnly = !!m.attempts[attempt].titleOnly;
+    const next = (s.candidates ?? []).find((c) => !tried.includes(c.key) && (!titleOnly || c.title < 2) && mayBe(seen[c.key], row, rec, m));
+    if (next) return { stage: stage.id, kind: 'detail', flowId: stage.flowId, key: next.key, open: next.open };
+  }
+  return last ? { stage: stage.id, kind: 'settle' } : { stage: stage.id, kind: 'retry' };
+}
+
+/** The next attempt: a wider search. Notices already opened aren't opened again. */
+export function retryTender(row, step) {
+  const s = (row.lk[step.stage] ??= {});
+  s.attempt = (s.attempt ?? 0) + 1;
+  s.page = 0;
+  s.opened = 0;
+  s.listDone = false;
+  s.candidates = [];
+  return row;
+}
+
+/** One page of the eTender search for a package: its candidates, best first, at most keepCandidates. */
+export function applyTenderList(row, step, answer, cfg) {
+  const m = cfg.appMode;
+  const s = (row.lk[step.stage] ??= {});
+  s.page = step.page;
+  const all = [...(s.candidates ?? [])];
+  for (const r of answer.empty ? [] : answer.rows ?? []) if (!all.some((c) => c.key === r.key)) all.push({ key: r.key, list: r.values, open: r.open });
+  s.candidates = rankCandidates(all, packageRecord(row, m), m).slice(0, m.keepCandidates);
+  s.totalPages = answer.empty ? 0 : answer.totalPages ?? 1;
+  s.listDone = !!answer.empty || step.page >= s.totalPages || step.page >= cfg.maxPages;
+  return row;
+}
+
+/** One candidate's notice: the package's tender only when it names the same App ID and Package No. */
+export function applyTenderDetail(row, step, answer, cfg, seen) {
+  const m = cfg.appMode;
+  const s = row.lk[step.stage];
+  s.tried = [...(s.tried ?? []), step.key];
+  // A notice another package already opened costs nothing, so it isn't counted.
+  if (!answer.kept) s.opened = (s.opened ?? 0) + 1;
+  if (answer.outcome !== 'OK') {
+    if (answer.outcome === 'REFUSED') s.refused = (s.refused ?? 0) + 1;
+    return row;
+  }
+  const values = answer.values ?? {};
+  seen[step.key] = { app: digits(values[m.proof.appId]), pkg: String(values[m.proof.package] ?? '').slice(0, 80) };
+  const rec = packageRecord(row, m);
+  if (digits(values[m.proof.appId]) === digits(row.appId) && packageMatches(rec.list?.[m.packageNoKey], values[m.proof.package])) {
+    const c = s.candidates?.find((x) => x.key === step.key);
+    s.records = [{ key: step.key, list: c?.list ?? {}, open: step.open, outcome: 'ok', detail: values, lots: answer.lots }];
+    s.how = c?.title === 0 ? 'title' : 'notice';
+  }
+  return row;
+}
+
+/** How a package's tender was found, in the file's words. */
+export const howText = (how) => ({ title: 'Same title, confirmed on the notice', notice: 'Confirmed on the notice' })[how] ?? '';
+
+/**
+ * D27 for APP mode: the number of packages is known only once the APPs are read, so the time is given per 10 packages.
+ * A search is shared by about two packages; about 1.5 notices are opened for each.
+ */
+export function estimateLookupApp({ pacing, cfg }) {
+  const later = cfg.stages.filter((s) => !s.byPackage && s.id !== cfg.appMode.appStage);
+  const per = 10;
+  return estimate({ pacing, listRequests: per * (0.5 + later.length), detailRequests: per * (2.5 + later.filter((s) => s.detail).length) });
 }
