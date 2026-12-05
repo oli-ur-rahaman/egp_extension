@@ -10,8 +10,9 @@ const root = path.resolve(import.meta.dirname, '..');
 // One command line through the shell: npm is npm.cmd on Windows, and this avoids PowerShell's script block.
 /** @param {string} cmd @param {string[]} args @param {boolean} [quiet] */
 const run = (cmd, args, quiet = false) => spawnSync([cmd, ...args].join(' '), { cwd: root, shell: true, stdio: quiet ? 'pipe' : 'inherit', encoding: 'utf8' });
-/** @param {string} text */
-const say = (text) => console.log(`\n== ${text}`);
+const started = Date.now();
+/** Each step shows the seconds since the start, so a slow one can be seen. @param {string} text */
+const say = (text) => console.log(`\n== ${text}   (${((Date.now() - started) / 1000).toFixed(1)} s)`);
 /** @param {string} text @returns {never} */
 const fail = (text) => {
   console.log(`\nSTOPPED: ${text}`);
@@ -61,4 +62,4 @@ console.log(`Open chrome://extensions (Chrome is being opened on it now).
  - Already loaded: press the round reload arrow on the PDMS card.
 The card must say version ${manifest.version}. If the panel ever says "Reload needed", press that same arrow.`);
 if (!process.env.PDMS_NO_CHROME) run('start', ['chrome', 'chrome://extensions'], true); // tests set PDMS_NO_CHROME
-console.log('\nDone.');
+console.log(`\nDone in ${((Date.now() - started) / 1000).toFixed(1)} s. This window closes by itself.`);

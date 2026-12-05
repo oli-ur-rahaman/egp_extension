@@ -13,5 +13,10 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+rem Closes by itself 15 seconds after all went well; waits for a key when something failed.
 node tools\setup.js %*
-pause
+if errorlevel 1 (
+  pause
+) else (
+  timeout /t 15
+)
