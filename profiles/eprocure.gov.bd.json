@@ -1,7 +1,7 @@
 {
   "$comment": "Site Profile: everything the tool knows about the portal. Evidence: docs/recon/. Decisions (D#): docs/PROJECT_PLAN.md section 8. Selectors and cell splits are proven against saved pages in stage B2.",
-  "site": { "host": "www.eprocure.gov.bd", "baseUrl": "https://www.eprocure.gov.bd", "language": "English" },
-  "profileVersion": "1.14.0",
+  "site": { "host": "www.eprocure.gov.bd", "baseUrl": "https://www.eprocure.gov.bd", "language": "English", "utcOffsetMinutes": 360 },
+  "profileVersion": "1.15.0",
   "capturedAt": "2026-11-06",
   "pageStates": {
     "loginForm": "#txtPassword",
@@ -97,10 +97,13 @@
       ],
       "dates": { "from": "pubDtFrm", "to": "pubDtTo", "around": "expected_advertisement", "year": "financial_year" },
       "attempts": [
-        { "days": [0, null], "note": "D88 (owner, 2026-12-06): one search from the planned advertisement day to today, every other fact a filter; sorted same title first, then the earliest published after the plan; proved on the notice. Insight 115: some tenders come three months late" }
+        { "days": [-7, null], "note": "D92 (owner, 2026-12-06): one search from a week before the planned advertisement day to today, every other fact a filter; sorted same title first, then nearest the plan; proved on the notice. Insight 118: 7 of the 12 tenders of the 151-Bed project were published before their planned day. Insight 115: some come three months late" }
       ],
       "attemptsStored": {
-        "$comment": "D88: the searches used before, kept to switch back to: copy a list into attempts.",
+        "$comment": "D88, D92: the searches used before, kept to switch back to: copy a list into attempts.",
+        "fromPlannedDayD88": [
+        { "days": [0, null], "note": "D88: from the planned advertisement day to today" }
+        ],
         "windowsD87": [
         { "days": [0, 0], "note": "D87: published on the planned advertisement day" },
         { "days": [1, 7], "note": "D87: in the week after" },

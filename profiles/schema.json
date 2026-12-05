@@ -12,7 +12,8 @@
       "properties": {
         "host": { "type": "string" },
         "baseUrl": { "type": "string", "pattern": "^https://" },
-        "language": { "type": "string" }
+        "language": { "type": "string" },
+        "utcOffsetMinutes": { "type": "integer" }
       }
     },
     "profileVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },

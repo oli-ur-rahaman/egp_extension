@@ -176,9 +176,9 @@ describe('the profile\'s APP mode', () => {
 describe('the eTender search for a package (insight 112)', () => {
   const cfg = config(true);
   const row = (method, detail = { procurement_type: 'NCT', budget_type: 'Development', expected_advertisement: '01-Oct-2026' }) => ({ appId: '901', kind: 'package', lk: { app: { records: [{ list: { organization: 'Public Works Department (PWD)', procuring_entity: 'office a', procurement_nature: 'Works', procurement_method: method }, detail }] } } });
-  it('every exact fact is a filter: organisation, office, nature, method, type, budget, and the planned day to today (D88)', () => {
-    expect(tenderSearch(row('OSTETM'), cfg, 0)).toEqual({ blank: 'tender', departmentId: '21', office: '933', procNature: '2', procMethod: '15', procType: 'NCT', budgetType: 'Development', pubDtFrm: '01/10/2026', pubDtTo: '05/12/2026' });
-    expect(m.attempts).toEqual([expect.objectContaining({ days: [0, null] })]);
+  it('every exact fact is a filter: organisation, office, nature, method, type, budget, and a week before the planned day to today (D92)', () => {
+    expect(tenderSearch(row('OSTETM'), cfg, 0)).toEqual({ blank: 'tender', departmentId: '21', office: '933', procNature: '2', procMethod: '15', procType: 'NCT', budgetType: 'Development', pubDtFrm: '24/09/2026', pubDtTo: '05/12/2026' });
+    expect(m.attempts).toEqual([expect.objectContaining({ days: [-7, null] })]);
   });
   it('D87\'s four windows are kept and still work when switched back in (D88)', () => {
     const windowsCfg = config(true);
@@ -187,11 +187,16 @@ describe('the eTender search for a package (insight 112)', () => {
     expect(windows.map((f) => [f.pubDtFrm, f.pubDtTo])).toEqual([['01/10/2026', '01/10/2026'], ['02/10/2026', '08/10/2026'], ['09/10/2026', '31/10/2026'], ['01/11/2026', '30/11/2026']]);
     expect(windows.every((f) => f.procMethod === METHOD.OTM)).toBe(true);
   });
-  it('a package planned after today is not searched yet', () => {
-    expect(tenderSearch(row('OTM', { expected_advertisement: '10-Dec-2026' }), cfg, 0)).toBeNull();
+  it('a package planned in the coming week is searched, as its tender may be out already; one planned later is not yet (D92)', () => {
+    expect(tenderSearch(row('OTM', { expected_advertisement: '10-Dec-2026' }), cfg, 0)).toMatchObject({ pubDtFrm: '03/12/2026', pubDtTo: '05/12/2026' });
+    expect(tenderSearch(row('OTM', { expected_advertisement: '20-Dec-2026' }), cfg, 0)).toBeNull();
+  });
+  it("today is Bangladesh's day: at 05:29 there on 6 December (23:29 UTC on the 5th), the search runs to 06/12/2026 (D92)", () => {
+    const early = lookupConfig(profile, { ticked: ['contract'], chosen: [], mode: 'app' }, base, { offices, today: Date.UTC(2026, 11, 5, 23, 29), loggedIn: true });
+    expect(tenderSearch(row('OTM'), early, 0).pubDtTo).toBe('06/12/2026');
   });
   it('no planned date: the financial year\'s start stands in; neither: nothing is searched', () => {
-    expect(tenderSearch(row('OTM', { financial_year: '2025-2026' }), cfg, 0)).toMatchObject({ pubDtFrm: '01/07/2025', pubDtTo: '05/12/2026' });
+    expect(tenderSearch(row('OTM', { financial_year: '2025-2026' }), cfg, 0)).toMatchObject({ pubDtFrm: '24/06/2025', pubDtTo: '05/12/2026' });
     expect(tenderSearch(row('OTM', {}), cfg, 0)).toBeNull();
   });
   it('Framework Agreement is wired but off while E1 stands', () => {
@@ -271,7 +276,7 @@ describe('an APP traced to its tenders (M15-T11, T12, T14)', () => {
   it('packages with the same facts share one search; every search has the organisation, the method and dates', async () => {
     const { transport, pk } = await lookupApps(['901']);
     const searches = transport.calls.filter((c) => c.kind === 'list' && c.flowId === 'tender_info');
-    expect(searches.filter((c) => c.fields.procMethod === METHOD.OTM && c.fields.pubDtFrm === '01/10/2026')).toHaveLength(1);
+    expect(searches.filter((c) => c.fields.procMethod === METHOD.OTM && c.fields.pubDtFrm === '24/09/2026')).toHaveLength(1);
     expect(searches.every((c) => c.fields.departmentId === '21' && c.fields.procMethod && c.fields.pubDtFrm && c.fields.pubDtTo)).toBe(true);
     // P/4 has no tender: one search, its candidates' notices say they're other packages', then none.
     expect(pk['P/4'].lk.tender).toMatchObject({ result: 'none' });

@@ -368,7 +368,8 @@ function appModeConfig(profile, m, { offices = {}, today = Date.now(), loggedIn 
     // D86: logged out, these tenders are hidden, so their packages aren't searched for.
     leftOut: loggedIn ? [] : m.leftOutLoggedOut,
     loggedIn,
-    today,
+    // The portal's own day: Bangladesh is 6 hours ahead of UTC, and dates are compared as UTC days (D92).
+    today: today + (profile.site.utcOffsetMinutes ?? 0) * 60000,
     // D89: Lookup by Project finds the project's number in each year's list.
     project: profile.lookup.projectMode
       ? { source: profile.lookup.projectMode.projectsSource, yearParam: profile.lookup.projectMode.yearParam, params: profile.lookup.projectMode.projectParams ?? {}, fields: profile.lookup.projectMode.fields, byName: profile.lookup.projectMode.byName ?? null }
@@ -581,7 +582,7 @@ const mayBe = (known, row, rec, m) => !known || (known.app === digits(row.appId)
 export function windowText(attempt) {
   if (!attempt?.days) return 'any date';
   const [a, b] = attempt.days;
-  if (b === null) return a === 0 ? 'planned day to today' : `day ${a} after the planned day to today`;
+  if (b === null) return a === 0 ? 'planned day to today' : a < 0 ? `${-a} ${a === -1 ? 'day' : 'days'} before the planned day to today` : `day ${a} after the planned day to today`;
   return a === 0 && b === 0 ? 'the planned day' : `days ${a}–${b} after the planned day`;
 }
 
