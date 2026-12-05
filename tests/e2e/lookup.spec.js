@@ -259,6 +259,19 @@ test('Project by the name typed (D90): a project in no e-GP list is found by the
     await t.panel.locator('#lookup-budget').selectOption({ label: 'Development' });
     await t.panel.locator('#lookup-nature').selectOption('Works');
     await expect(t.panel.locator('#lookup-narrow-hint')).toHaveText('Narrowed by both: a few pages a year, seconds each.');
+    // The owner's idea: the Project Names those packages show, read here, to pick from.
+    await t.panel.locator('#lookup-scan').click();
+    await expect(t.panel.locator('#lookup-found')).toBeVisible({ timeout: 30000 });
+    await t.panel.locator('#lookup-found').click();
+    await t.panel.getByRole('option', { name: `${PROJECT_WORLD.unlisted} (3 packages, 2024-2025)`, exact: true }).click();
+    await expect(t.panel.locator('#lookup-project-name')).toHaveValue(PROJECT_WORLD.unlisted);
+    const narrow = profile.lookup.projectMode.byName.narrow;
+    const read = t.portal.state.requests.filter((r) => r.path === profile.flows.app_info.list.request.url);
+    expect(read.map((r) => r.fields[profile.lookup.projectMode.fields.year])).toEqual(['2024-2025', '2025-2026', '2026-2027', '2027-2028']);
+    expect(read.every((r) => r.fields[narrow.budget] === '1' && r.fields[narrow.nature] === 'Works')).toBe(true);
+    const readBefore = read.length;
+    // Back to a part of the name for the run.
+    await t.panel.locator('#lookup-project-name').fill('151-bed');
     await expect(t.panel.locator('#lookup-start')).toBeEnabled();
     const listsAsked = () => t.portal.state.requests.filter((r) => r.path === profile.sharedSources.appProjectCombo.url).length;
     const beforeStart = listsAsked();
@@ -269,10 +282,9 @@ test('Project by the name typed (D90): a project in no e-GP list is found by the
 
     // Each year searched by organisation and year only; no project list asked.
     const f = profile.lookup.projectMode.fields;
-    const appSearches = t.portal.state.requests.filter((r) => r.path === profile.flows.app_info.list.request.url);
+    const appSearches = t.portal.state.requests.filter((r) => r.path === profile.flows.app_info.list.request.url).slice(readBefore);
     expect(appSearches.map((r) => r.fields[f.year])).toEqual(['2024-2025', '2025-2026', '2026-2027', '2027-2028']);
     expect(appSearches.every((r) => !r.fields[f.project]?.trim() && r.fields[f.department])).toBe(true);
-    const narrow = profile.lookup.projectMode.byName.narrow;
     expect(appSearches.every((r) => r.fields[narrow.budget] === '1' && r.fields[narrow.nature] === 'Works')).toBe(true);
     expect(listsAsked()).toBe(beforeStart);
 

@@ -22,7 +22,7 @@ function fold(label, body) {
 /**
  * M15 L2: the sheet in either mode, Tender IDs or APP IDs; switching redraws it. The ticks carry over.
  * D89: a third mode, Project: an organisation, a first financial year and a project; `project` reads the portal's lists.
- * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[], mode?: string, project?: any } | null, from?: any, project?: { years: () => Promise<{ value: string, text: string }[]>, projects: (year: string) => Promise<{ value: string, text: string }[]>, narrows: () => Promise<{ budget: { value: string, text: string }[], nature: { value: string, text: string }[] }>, pickOrg: (kept: any) => void }, onStart: (choice: any) => void, onClose: () => void }} input
+ * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[], mode?: string, project?: any } | null, from?: any, project?: { years: () => Promise<{ value: string, text: string }[]>, projects: (year: string) => Promise<{ value: string, text: string }[]>, narrows: () => Promise<{ budget: { value: string, text: string }[], nature: { value: string, text: string }[] }>, names: (search: { fields: Record<string, string>, years: string[] }, progress: (text: string) => void, alive: () => boolean) => Promise<{ name: string, count: number, years: string[] }[] | null>, pickOrg: (kept: any) => void }, onStart: (choice: any) => void, onClose: () => void }} input
  */
 export function buildLookupSheet(input) {
   const holder = h('div', { style: 'display:contents' });
@@ -49,6 +49,10 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   const pick = { dept: remembered?.project?.dept ?? null, year: remembered?.project?.year ?? '', value: remembered?.project?.value ?? '', name: remembered?.project?.name ?? '', byName: !!remembered?.project?.byName, budget: remembered?.project?.budget ?? '', nature: remembered?.project?.nature ?? '' };
   /** D90: the APP page's budget types and natures, to narrow a search by name. @type {{ budget: { value: string, text: string }[], nature: { value: string, text: string }[] } | null} */
   let narrows = null;
+  /** D90, the owner's idea: the Project Names read from the narrowed table, and for which choice they were read. */
+  let found = null;
+  let foundFor = '';
+  let scanning = 0;
   const byNameOn = () => pick.byName && !!pm?.byName;
   /** @type {{ value: string, text: string }[] | null} */
   let years = null;
@@ -122,20 +126,68 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
           : "Set Budget Type and Procurement Nature if you know them: a year then takes a few pages, not about 185 (PWD), about 10 minutes. A package with another budget type or nature isn't read.";
       };
       showHint();
+      // The owner's idea: the names read from the narrowed table, to pick from instead of typing.
+      const scanKey = () => JSON.stringify([pick.dept?.id, pick.year, pick.budget, pick.nature]);
+      const namesBox = h('div', { id: 'lookup-names' });
+      const drawNames = () => {
+        const ready = !!(pick.dept && pick.year && pick.budget && pick.nature);
+        if (scanning) return;
+        if (found && foundFor === scanKey()) {
+          const list = found;
+          const box = combo({ id: 'lookup-found', value: list.some((o) => o.name === pick.name) ? pick.name : '', options: [{ value: '', text: '' }, ...list.map((o) => ({ value: o.name, text: `${o.name} (${n(o.count)} ${o.count === 1 ? 'package' : 'packages'}, ${o.years.join(', ')})` }))], onChange: (value) => {
+            pick.name = value;
+            typed.value = value;
+            drawNames();
+            refresh();
+          } });
+          box.querySelector('input').placeholder = 'Pick a project found in these packages';
+          return namesBox.replaceChildren(h('label', { class: 'filter-label', for: 'lookup-found' }, 'Projects found in these packages'), box, h('p', { class: 'hint' }, list.length ? `${n(list.length)} project names in these packages. Picking one fills the name above.` : 'No package here names a project.'));
+        }
+        namesBox.replaceChildren(
+          h('button', { id: 'lookup-scan', type: 'button', class: 'btn', disabled: !ready, onclick: scan }, 'Find the projects in these packages'),
+          h('p', { class: 'hint' }, ready ? `Reads these packages in every year from ${pick.year} (a few pages a year) and lists the Project Names they show.` : 'Set Budget Type and Procurement Nature first: then the packages are few enough to read here.'));
+      };
+      async function scan() {
+        const key = scanKey();
+        const token = ++scanning;
+        const line = h('p', { class: 'hint', id: 'lookup-scan-progress' }, 'Reading…');
+        namesBox.replaceChildren(line);
+        const f = pm.fields;
+        try {
+          const list = await project.names(
+            { fields: { [f.department]: pick.dept.id, [pm.byName.narrow.budget]: pick.budget, [pm.byName.narrow.nature]: pick.nature }, years: yearsFrom() },
+            (text) => { line.textContent = text; },
+            () => scanning === token && scanKey() === key);
+          if (scanning !== token) return;
+          scanning = 0;
+          if (list) {
+            found = list;
+            foundFor = key;
+          }
+          drawNames();
+        } catch (err) {
+          scanning = 0;
+          namesBox.replaceChildren(h('p', { class: 'hint warn' }, err.message));
+        }
+      }
       const narrow = (key, label) => h('div', { class: 'narrow' },
         h('label', { class: 'filter-label', for: `lookup-${key}` }, label),
         narrows
           ? h('select', { id: `lookup-${key}`, onchange: (e) => {
             pick[key] = e.target.value;
+            scanning = 0;
             showHint();
+            drawNames();
             refresh();
           } }, h('option', { value: '', selected: !pick[key] }, 'All'), ...narrows[key].map((o) => h('option', { value: o.value, selected: o.value === pick[key] }, o.text)))
           : h('p', { class: 'hint' }, 'Reading from e-GP…'));
+      drawNames();
       return projectBox.replaceChildren(typed,
         h('p', { class: 'hint' }, 'Every package of the organisation in each year is read, and kept when its Project Name contains this text. A part that only this project has is best, for example 151-Bed.'),
         narrow('budget', 'Budget Type'),
         narrow('nature', 'Procurement Nature'),
         hint,
+        namesBox,
         h('button', { id: 'lookup-by-list', type: 'button', class: 'btn text', onclick: () => {
           pick.byName = false;
           pick.name = '';

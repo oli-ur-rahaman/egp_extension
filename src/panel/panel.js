@@ -298,6 +298,34 @@ function projectHelp(profile, show) {
     // The APP page's years, budget types and natures, read in one request (D90).
     years: () => read('lists', pm.listsSource, {}).then((/** @type {any} */ lists) => lists.year ?? []),
     narrows: () => read('lists', pm.listsSource, {}).then((/** @type {any} */ lists) => ({ budget: lists.budget ?? [], nature: lists.nature ?? [] })),
+    /**
+     * D90, the owner's idea: the Project Names a narrowed search holds, every page of every year, at the run's pace.
+     * Stops when `alive()` turns false (the choice changed). Names come with how many packages and which years.
+     */
+    names: async (/** @type {{ fields: Record<string, string>, years: string[] }} */ search, /** @type {(text: string) => void} */ progress, /** @type {() => boolean} */ alive) => {
+      /** @type {Map<string, { name: string, count: number, years: Set<string> }>} */
+      const found = new Map();
+      for (const year of search.years) {
+        for (let page = 1, pages = 1; page <= pages && page <= pm.byName.maxPages; page++) {
+          if (!alive()) return null;
+          progress(`Reading ${year}, page ${page}${pages > 1 ? ` of ${pages}` : ''}…`);
+          const answer = /** @type {any} */ (await ask(MSG.LOOKUP_LIST, { fields: { ...search.fields, [pm.fields.year]: year }, page }));
+          if (answer.network) throw new Error(`No answer from e-GP: ${answer.network}`);
+          if (answer.outcome !== 'OK' && answer.outcome !== 'EMPTY') throw new Error(`e-GP answered with a page that isn't the list (${answer.reason ?? answer.outcome}). Stopped; nothing was retried.`);
+          if (answer.outcome === 'EMPTY') break;
+          pages = answer.totalPages ?? 1;
+          for (const row of answer.rows ?? []) {
+            const name = String(row.values?.[pm.byName.listKey] ?? '').replace(/\s+/g, ' ').trim();
+            if (!name) continue;
+            const entry = found.get(name) ?? { name, count: 0, years: new Set() };
+            entry.count += 1;
+            entry.years.add(year);
+            found.set(name, entry);
+          }
+        }
+      }
+      return [...found.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).map((e) => ({ name: e.name, count: e.count, years: [...e.years] }));
+    },
     projects: (/** @type {string} */ year) => read(`projects:${year}`, pm.projectsSource, { ...(pm.projectParams ?? {}), [pm.yearParam]: year }).then((/** @type {string} */ html) => parseOptions(html)),
     pickOrg: (/** @type {any} */ kept) => {
       const picker = /** @type {any} */ (buildPicker({

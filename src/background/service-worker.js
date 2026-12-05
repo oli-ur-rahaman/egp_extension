@@ -235,6 +235,9 @@ function runEnded(run) {
   }).catch(() => {});
 }
 
+/** When the panel last read a list page (D90), so its reads keep the run's pace. */
+let lastPanelList = 0;
+
 const getEngine = () => (enginePromise ??= getProfile().then(async (profile) => {
   const test = await chrome.storage.session.get(['testPaceMs', 'testSprintMs']);
   let pacing = typeof test.testPaceMs === 'number' ? { ...profile.pageStates.pacing, paceMs: test.testPaceMs, jitterMs: 0, backoffSeconds: [1, 1, 1] } : profile.pageStates.pacing;
@@ -381,6 +384,23 @@ const handlers = {
     await chrome.storage.session.set({ runAlive: true });
     const size = profile.flows[cfg.stages[0].flowId].list.request.defaultSize;
     return (await getEngine()).start({ tabId: tab.id, flowId: null, fields: {}, shown: [], loggedIn: !!session?.loggedIn, size, lookup: { cfg, ids, repeats, bad, searches, from: from ? { text: from.text, ...(from.project ? { project: true } : {}), ...(from.byName ? { byName: true } : {}) } : null } });
+  },
+  // D90: one page of the APP search for the panel, to list the project names a narrowed search holds. Refused while a run goes.
+  [MSG.LOOKUP_LIST]: async ({ tabId, fields, page }) => {
+    if ((await store.allRuns()).some((/** @type {any} */ r) => r.status === 'running')) throw new Error('A run is going. Wait for it to finish, or pause it, then try again.');
+    const profile = await getProfile();
+    // At the run's own pace: one page, then the wait (browser tests shorten it as they do a run's).
+    const test = await chrome.storage.session.get('testPaceMs');
+    const pacing = profile.pageStates.pacing;
+    const gap = typeof test.testPaceMs === 'number' ? test.testPaceMs : pacing.paceMs + Math.random() * pacing.jitterMs;
+    const wait = lastPanelList + gap - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastPanelList = Date.now();
+    const tab = await panelTab(tabId);
+    if (!tab?.id || !tab.url || !isPortal(profile, tab.url)) throw new Error('This tab is no longer on e-GP. Open any e-GP page in it, then try again.');
+    const appStage = profile.lookup.stages.find((/** @type {any} */ s) => s.id === profile.lookup.appMode.appStage);
+    const flow = profile.flows[appStage.flow];
+    return askAgent(tab.id, { type: MSG.AGENT_LIST, profile, flow, fields: { ...blankFields(flow), ...fields }, page, size: flow.list.request.defaultSize });
   },
   [MSG.RUN_STATE]: async ({ tabId }) => {
     const run = await runFor(tabId);
