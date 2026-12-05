@@ -8,7 +8,7 @@ const listener = () => ({ addListener: () => {} });
 beforeAll(async () => {
   globalThis.self ??= { addEventListener: () => {} };
   globalThis.chrome = {
-    runtime: { getManifest: () => ({ version: '0', side_panel: { default_path: 'panel/index.html' } }), onMessage: listener(), onConnect: listener(), sendMessage: vi.fn(async () => {}) },
+    runtime: { getManifest: () => ({ version: '0', side_panel: { default_path: 'panel/index.html' } }), onMessage: listener(), onConnect: listener(), onInstalled: listener(), sendMessage: vi.fn(async () => {}) },
     sidePanel: {
       setPanelBehavior: async (o) => { calls.push(['behaviour', o]); },
       setOptions: async (o) => { calls.push(['options', o]); },

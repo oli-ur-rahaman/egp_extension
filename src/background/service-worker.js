@@ -68,12 +68,20 @@ async function rememberPanelTab(tabId, on) {
 // and stays on that tab as the user moves between pages in it.
 const PANEL_PATH = chrome.runtime.getManifest().side_panel?.default_path ?? '';
 
-chrome.sidePanel
-  .setPanelBehavior({ openPanelOnActionClick: false })
-  .catch((err) => console.error('[sw] setPanelBehavior failed', err));
-chrome.sidePanel
-  .setOptions({ enabled: false })
-  .catch((err) => console.error('[sw] setOptions failed', err));
+// Chrome answers "No SW" while the worker is still being registered (straight after a reload or update): these
+// settings are tried again a moment later, and only a failure on the last try is reported.
+/** @param {() => Promise<unknown>} call @param {string} name @param {number} [tries] */
+const panelSetting = (call, name, tries = 5) =>
+  call().catch((err) => {
+    if (tries > 1) setTimeout(() => panelSetting(call, name, tries - 1), 1000);
+    else console.warn(`[sw] ${name} failed`, err);
+  });
+const panelDefaults = () => {
+  panelSetting(() => chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }), 'setPanelBehavior');
+  panelSetting(() => chrome.sidePanel.setOptions({ enabled: false }), 'setOptions');
+};
+panelDefaults();
+chrome.runtime.onInstalled.addListener(panelDefaults);
 chrome.action.setBadgeBackgroundColor({ color: '#0b57d0' }).catch(() => {});
 
 chrome.action.onClicked.addListener((tab) => {
