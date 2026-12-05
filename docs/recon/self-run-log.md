@@ -66,6 +66,10 @@ For each flow and filter value, it shows the pages logged out and logged in, and
 
 | 27 | 2026-12-05 04:34–04:42 | home | logged out | **Owner's own run** of Lookup by Tender ID (v0.14.0) in their everyday Chrome: 12 live Tender IDs, all four stages ticked, no field ticked. Read afterwards from a copy of the extension's saved run, opened in a test browser; the portal wasn't touched | 50 | **Stopped by the owner** after one network failure on the 10th ID (the tool was retrying) | 9 of 12 traced: Tender and APP found for all 9, Contract and Experience none (all live). The file had only result words, as no field was ticked: the owner's "no result". The slow-down tripled the waits over answers of 0.05–0.1 s: 8 min for 9 IDs. Led to D85 (v0.14.1) |
 
+| 28 | 2026-12-05 06:02 | home | logged in (owner) | Officers' Annual Procurement Plan report (Reports menu): the owner opened it and searched one office, recorder on; Claude read the page by snapshot | 1 search by the owner, plus the page's own office and project lists | **FINISHED** | No Tender ID, no App ID, no link per package; Actual Dates blank for both packages (insight 107). A first 15-minute recording caught 0 requests because no clicks had been made yet |
+
+| 29 | 2026-12-05 06:09–06:14 | home | logged in (owner) | The other three logged-in reports, one each, opened by the owner on the same tab; Claude read each by snapshot: DLI1 Report, PROMIS Report (owner's office and year), Procurement Statistics | 3 pages, a PROMIS report and a statistics view | **FINISHED** | None links a package to a tender: DLI1 is the eTender page with `h=f`; PROMIS and Procurement Statistics are totals (insights 108–111). Recorder stopped after |
+
 **Deviation from the study plan:** the plan said at most 900 requests in a run. Each run holds to that, but runs 1–4 together came to 1,029, because of the tool fault.
 
 **Total, runs 1–10:** about 2,740 requests. **Runs 23–26 (M15 study):** 144 requests.
