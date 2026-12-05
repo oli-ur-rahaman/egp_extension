@@ -10,6 +10,7 @@ import { detectFlow, isPortal } from '../shared/flow-detect.js';
 import { loadProfile } from '../shared/profile.js';
 import { expiredRuns } from '../shared/retention.js';
 import { lookupConfig } from '../shared/lookup.js';
+import { loadOfficeTree } from '../shared/offices.js';
 import { blankFields } from '../content/page-filters.js';
 
 const startedAt = Date.now();
@@ -350,7 +351,7 @@ const handlers = {
     return { onPortal: true, loggedIn: !!reply?.loggedIn, tabId: tab.id };
   },
   /** M15: starts Lookup by ID from this tab, which can be on any e-GP page: each request names its own flow. */
-  [MSG.LOOKUP_START]: async ({ tabId, ids, repeats, bad, ticked, chosen }) => {
+  [MSG.LOOKUP_START]: async ({ tabId, ids, repeats, bad, ticked, chosen, mode = 'tender' }) => {
     const running = (await store.allRuns()).find((/** @type {any} */ r) => r.status === 'running');
     if (running) throw new Error('A run is already going in another tab. Pause or stop it first.');
     const profile = await getProfile();
@@ -359,7 +360,9 @@ const handlers = {
     const session = await askAgent(tab.id, { type: MSG.AGENT_SESSION, profile });
     if (session?.network) throw new Error(session.network);
     const base = Object.fromEntries(Object.entries(/** @type {Record<string, any>} */ (profile.flows)).filter(([, f]) => f.list).map(([id, f]) => [id, blankFields(f)]));
-    const cfg = lookupConfig(profile, { ticked, chosen }, base);
+    // M15 L2: APP mode searches eTender by office, so it needs PWD's office IDs (the user's own placements included).
+    const offices = mode === 'app' ? (await loadOfficeTree()).tree.egpOffices : {};
+    const cfg = lookupConfig(profile, { ticked, chosen, mode }, base, { offices, today: Date.now(), loggedIn: !!session?.loggedIn });
     if (!cfg.stages.length) throw new Error('Tick at least one stage.');
     for (const old of await store.allRuns()) if (old.dismissed) await store.deleteRun(old.id);
     await chrome.storage.session.set({ runAlive: true });

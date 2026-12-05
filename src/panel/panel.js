@@ -273,7 +273,7 @@ const on = {
 // --- Lookup by ID (M15)
 
 const LOOKUP_KEY = 'lookup:choice';
-const lookupName = (/** @type {any} */ profile) => `Lookup by ${profile.lookup.input.name}`;
+const lookupName = (/** @type {any} */ profile, /** @type {any} */ run) => `Lookup by ${run?.lookup?.cfg.mode === 'app' ? profile.lookup.appMode.input.name : profile.lookup.input.name}`;
 
 /** Opens the lookup screen. Works from any e-GP page; the login state is asked of the portal (insight 64). */
 async function openLookup() {
@@ -290,10 +290,10 @@ async function openLookup() {
       remembered,
       onClose: closeSheet,
       onStart: async (/** @type {any} */ choice) => {
-        await chrome.storage.local.set({ [LOOKUP_KEY]: { ticked: choice.ticked, chosen: choice.chosen } });
+        await chrome.storage.local.set({ [LOOKUP_KEY]: { ticked: choice.ticked, chosen: choice.chosen, mode: choice.mode } });
         try {
           const run = /** @type {any} */ (await ask(MSG.LOOKUP_START, choice));
-          shownRun = { ...run, flowName: lookupName(profile) };
+          shownRun = { ...run, flowName: lookupName(profile, run) };
           closeSheet();
           drawRun();
         } catch (err) {
@@ -521,7 +521,7 @@ async function checkRun() {
   if (mine !== runAsk) return !!shownRun;
   shownRun = run;
   if (!run) return false;
-  shownRun = { ...run, flowName: run.lookup ? lookupName(profile) : profile?.flows[run.flowId].name };
+  shownRun = { ...run, flowName: run.lookup ? lookupName(profile, run) : profile?.flows[run.flowId].name };
   drawRun();
   return true;
 }

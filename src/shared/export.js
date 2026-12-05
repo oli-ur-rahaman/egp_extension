@@ -2,7 +2,7 @@
 // M9, M10: gives collected text its types, and lays out the workbook as agreed in docs/samples (D24-D26): About this grab, then Data.
 
 import { colName } from './xlsx-writer.js';
-import { fieldValue, resultText, stageGroups } from './lookup.js';
+import { fieldValue, howText, resultText, stageGroups } from './lookup.js';
 
 const FILL = { filter: '548235', list: '1F3864', detail: '2E75B6', source: '7F7F7F', head: '1F3864', key: 'DDEBF7' };
 const FORMAT = { datetime: 'dd-mmm-yyyy hh:mm', date: 'dd-mmm-yyyy', id: '@', number: '#,##0', money: '#,##0.000', moneyWithCurrency: '#,##0.000', percent: '0.000' };
@@ -377,11 +377,14 @@ const STAGE_FILL = { app: '7030A0', tender: '1F3864', contract: '2E75B6', experi
 /** The lookup file's Data columns: the ID, then for each ticked stage its result, count and the fields ticked (D62). */
 export function lookupColumns(profile, run) {
   const { cfg } = run.lookup;
-  const columns = [{ fill: FILL.head, header: cfg.inputName, type: 'id', width: 13, value: (row) => row.key }];
+  const app = cfg.mode === 'app';
+  // APP mode (M15 L2): one row per package, so the first column is its APP's ID.
+  const columns = [{ fill: FILL.head, header: cfg.inputName, type: 'id', width: 13, value: (row) => (app ? row.appId : row.key) }];
   for (const stage of cfg.stages.filter((s) => s.ticked)) {
     const fill = STAGE_FILL[stage.id] ?? FILL.list;
     const section = profile.lookup.stages.find((s) => s.id === stage.id);
-    columns.push({ fill, header: `${stage.name}: result`, type: 'text', width: 14, value: (row) => resultText(stage.id, row.lk?.[stage.id]?.result, row.lk?.[stage.id]?.why) });
+    columns.push({ fill, header: `${stage.name}: result`, type: 'text', width: 14, value: (row) => resultText(stage.id, row.lk?.[stage.id]?.result, row.lk?.[stage.id]?.why, stage.byPackage) });
+    if (stage.byPackage) columns.push({ fill, header: `${stage.name}: how found`, type: 'text', width: 22, value: (row) => howText(row.lk?.[stage.id]?.how) });
     if (stage.many) columns.push({ fill, header: `${stage.name}: how many`, type: 'number', width: 9, value: (row) => (row.lk?.[stage.id]?.done && row.lk[stage.id].result !== 'skipped' ? String(row.lk[stage.id].records?.length ?? 0) : '') });
     for (const group of stageGroups(profile, section)) {
       for (const f of group.fields.filter((x) => cfg.chosen.includes(x.id))) {
@@ -396,11 +399,27 @@ export function lookupColumns(profile, run) {
 }
 
 /**
+ * APP mode's rows, in the order the APP IDs were given: each APP's packages, or one row saying it has none.
+ * The run's own working rows (kept searches and notices) aren't data.
+ */
+export function lookupRows(run, rows) {
+  if (run.lookup.cfg.mode !== 'app') return rows.filter((r) => !r.kind);
+  const stage = run.lookup.cfg.appMode.appStage;
+  return rows.filter((r) => r.kind === 'appId').flatMap((a) => {
+    const packages = rows.filter((r) => r.kind === 'package' && r.appId === a.key);
+    if (packages.length) return packages;
+    return [{ key: a.key, appId: a.key, kind: 'package', lk: { [stage]: { result: a.plan?.result ?? 'notReached', done: true } } }];
+  });
+}
+
+/**
  * M15 Lookup by ID (D62): About, then Data with one row per ID in the order pasted, a column group per stage.
  * @returns {import('./xlsx-writer.js').Sheet[]}
  */
-export function buildLookupWorkbook({ profile, run, rows, toolVersion, profileVersion, siteHost }) {
+export function buildLookupWorkbook({ profile, run, rows: allRows, toolVersion, profileVersion, siteHost }) {
   const { cfg, tally } = run.lookup;
+  const app = cfg.mode === 'app';
+  const rows = lookupRows(run, allRows);
   const finished = run.finishedAt ?? Date.now();
   const columns = lookupColumns(profile, { ...run, grabbedText: dateText(finished) });
   const box = { border: true, v: 'top', wrap: true };
@@ -434,26 +453,32 @@ export function buildLookupWorkbook({ profile, run, rows, toolVersion, profileVe
     heights[r] = height;
   };
   const ticked = cfg.stages.filter((s) => s.ticked);
-  const complete = run.status === 'finished' && run.lookup.done === run.lookup.total && !run.stats.detailFailed;
+  const traced = app ? run.lookup.packages ?? 0 : run.lookup.total;
+  const complete = run.status === 'finished' && run.lookup.done === traced && !run.stats.detailFailed;
 
   title(`Lookup by ${cfg.inputName}`, 14);
   gap();
   title('What was done');
   const skips = [...new Set(cfg.stages.filter((s) => s.ticked && s.skipWhen).map((s) => s.skipWhen.label))];
   const skipped = cfg.stages.filter((s) => s.ticked && s.skipWhen).map((s) => s.name);
-  para(`Took each ${cfg.inputName} you gave and looked for it stage by stage (${cfg.order.map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}), every ${cfg.inputName} through one stage before the next, with only the ID filled in. Each stage's search row is kept whole; its detail page was opened where one of its fields was ticked, or where a later stage needed it: the notice gives the APP, whose package is matched by Package No.${skipped.length ? ` ${skipped.join(' and ')} ${skipped.length === 1 ? 'was' : 'were'} not checked for tenders whose Status is ${skips.join('; ')}, as none can exist yet; their result says "Not checked" and the Status.` : ''} One row per ${cfg.inputName}, in the order you gave them.`, 86);
+  if (app) para(`Took each APP ID you gave and read its package list. Each package's tender was then searched for on the eTender page with every fact the APP gives as a filter: department, office, nature, method, procurement type, budget type, and a window around the planned advertisement date; if none, without the date, then without the method. The candidates were ranked by title, then by date, and a tender counts only when its notice names the same App ID and Package No. ${ticked.filter((s) => !s.byPackage && s.id !== cfg.appMode.appStage).map((s) => s.name).join(' and ') || 'No later stage'} ${ticked.filter((s) => !s.byPackage && s.id !== cfg.appMode.appStage).length ? 'then searched by the tender found.' : 'was ticked.'}${skipped.length ? ` ${skipped.join(' and ')} ${skipped.length === 1 ? 'was' : 'were'} not checked for tenders whose Status is ${skips.join('; ')}, as none can exist yet.` : ''} One row per package, in the order of the APP IDs you gave; an APP with no packages has one row saying so.`, 100);
+  else para(`Took each ${cfg.inputName} you gave and looked for it stage by stage (${cfg.order.map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}), every ${cfg.inputName} through one stage before the next, with only the ID filled in. Each stage's search row is kept whole; its detail page was opened where one of its fields was ticked, or where a later stage needed it: the notice gives the APP, whose package is matched by Package No.${skipped.length ? ` ${skipped.join(' and ')} ${skipped.length === 1 ? 'was' : 'were'} not checked for tenders whose Status is ${skips.join('; ')}, as none can exist yet; their result says "Not checked" and the Status.` : ''} One row per ${cfg.inputName}, in the order you gave them.`, 86);
   gap();
   title('The grab');
   kv('Portal', `e-GP Bangladesh, ${siteHost.replace(/^www\./, '')}`);
   kv('Started', dateText(run.startedAt));
   kv('Finished', run.finishedAt ? dateText(run.finishedAt) : 'Not finished');
   kv('Time taken', lasted(finished - run.startedAt));
-  kv('Login state', run.loggedIn ? 'Logged in' : "Logged out. LTM tenders aren't listed on the eTender page and their notices don't open when logged out; their contracts and experience records still are.");
+  kv('Login state', run.loggedIn ? 'Logged in' : app ? `Logged out. LTM and RFQ tenders aren't listed when logged out, so packages with those methods were left out; each says "Left out: ... needs login".` : "Logged out. LTM tenders aren't listed on the eTender page and their notices don't open when logged out; their contracts and experience records still are.");
   kv('Interruptions', run.interruptions.length ? `${run.interruptions.length}, each resumed. No data lost.` : 'None');
   kv('Tool / rules version', `Procurement Data Management System (PDMS) ${toolVersion} / site rules ${profileVersion}`);
   gap();
   title(`${cfg.inputPlural} you gave`);
-  kv(`${cfg.inputPlural} traced`, `${run.lookup.done.toLocaleString('en-US')} of ${run.lookup.total.toLocaleString('en-US')}`);
+  if (app) {
+    const plan = tally.plan ?? {};
+    kv(`${cfg.inputPlural} read`, `${((plan.found ?? 0) + (plan.none ?? 0)).toLocaleString('en-US')} of ${run.lookup.total.toLocaleString('en-US')}${plan.none ? `; ${plan.none.toLocaleString('en-US')} not found or with no packages` : ''}`);
+    kv('Packages traced', `${run.lookup.done.toLocaleString('en-US')} of ${(run.lookup.packages ?? 0).toLocaleString('en-US')}`);
+  } else kv(`${cfg.inputPlural} traced`, `${run.lookup.done.toLocaleString('en-US')} of ${run.lookup.total.toLocaleString('en-US')}`);
   if (run.lookup.repeats) kv('Repeats left out', run.lookup.repeats, FORMAT.number);
   if (run.lookup.bad?.length) kv('Not IDs, left out', run.lookup.bad.join(', '));
   gap();
@@ -466,15 +491,16 @@ export function buildLookupWorkbook({ profile, run, rows, toolVersion, profileVe
   gap();
   title('Is it complete?');
   for (const stage of ticked) {
-    const counts = Object.entries(tally[stage.id] ?? {}).sort((a, b) => b[1] - a[1]).map(([result, n]) => `${resultText(stage.id, result)} ${n.toLocaleString('en-US')}`);
+    const counts = Object.entries(tally[stage.id] ?? {}).sort((a, b) => b[1] - a[1]).map(([result, n]) => `${resultText(stage.id, result, undefined, stage.byPackage)} ${n.toLocaleString('en-US')}`);
     kv(stage.name, counts.join(' · ') || 'Nothing yet');
   }
   kv('Detail pages read / refused by portal / failed', `${run.stats.detailDone} / ${run.stats.refused} / ${run.stats.detailFailed}`);
   if (run.unknownLabels.length) kv('Labels on the portal the tool does not know yet', run.unknownLabels.join('; '));
-  kv('Verdict', complete ? 'Complete' : run.status === 'finished' ? `Every ID traced, but ${run.stats.detailFailed} detail pages couldn't be read. Their stage says so.` : `Partial: ${run.lookup.done} of ${run.lookup.total} traced. This file holds what was collected.`);
+  kv('Verdict', complete ? 'Complete' : run.status === 'finished' ? `Every ID traced, but ${run.stats.detailFailed} detail pages couldn't be read. Their stage says so.` : `Partial: ${run.lookup.done} of ${app ? `${traced} packages` : run.lookup.total} traced. This file holds what was collected.`);
   gap();
   title('Good to know about this file');
   para("Each stage starts with its result: Found; Not found, None yet or None when the portal has nothing for that ID; Not listed when logged out; Refused by the portal; Not reached when an earlier stage didn't give what this one needs (the APP comes from the notice).", 44);
+  if (app) para(`Tender: how found says "Same title, confirmed on the notice" or, where the tender was renamed, "Confirmed on the notice". "No tender found" means no tender on the eTender page names this App ID and Package No.: most often it hasn't been tendered yet.`, 44);
   para('A tender with several contracts or records keeps them all: one per line in the same cell, in the same order across that stage\'s columns, and "how many" counts them.', 30);
   para('Headers are coloured by stage: purple APP, dark blue Tender, blue Contract, green Experience, grey source. IDs are text, so leading zeros survive.', 30);
   return [{ name: 'About this grab', widths: [34, 58, 16, 18], rows: about, merges, heights, hideGrid: true }, data];

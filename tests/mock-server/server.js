@@ -65,6 +65,21 @@ export const LOOKUP_WORLD = [
   { tender: '7100008', app: '8100008', pkg: 'LK/2026/008', contracts: 1, records: 0, ltm: true, status: 'Contract Awarded' },
 ];
 
+/**
+ * M15 L2: one APP whose packages are found by an eTender search on their facts, as on the portal (insight 112): a tender
+ * per package, named on its notice by App ID and Package No.; an LTM one hidden logged out; a package not yet tendered;
+ * and another APP's tender with a near title, which must not be taken.
+ */
+export const APP_WORLD = {
+  app: '8200001',
+  packages: [
+    { pkgId: '9200001', no: 'AP/2026/001', title: 'Mock Road One', method: 'OTM', tender: '7200001', status: 'Contract Awarded', contracts: 1 },
+    { pkgId: '9200002', no: 'AP/2026/002', title: 'Mock Bridge Two', method: 'LTM', tender: '7200002', status: 'Live', ltm: true },
+    { pkgId: '9200003', no: 'AP/2026/003', title: 'Mock Nothing Three', method: 'OTM', tender: null },
+  ],
+  decoy: { tender: '7200009', app: '8200099', no: 'XX/2026/009', title: 'Mock Road Other', method: 'OTM', status: 'Live' },
+};
+
 const swap = (html, pairs) => pairs.reduce((out, [from, to]) => (from ? out.split(from).join(to) : out), html);
 
 function lookupWorld() {
@@ -86,6 +101,23 @@ function lookupWorld() {
   const notice = parseDetail(window.document, profile.flows.tender_info).values;
   window.close();
   const noticePkg = notice.package.split(' ')[0];
+  const methodCode = Object.fromEntries(Object.entries(profile.lookup.appMode.facts.find((f) => f.requestField === 'procMethod').values));
+  const tenderOf = (t, app, no) => ({
+    ...t,
+    app,
+    no,
+    code: methodCode[t.method],
+    row: swap(t2.html, [[t2.values.tender_id, t.tender], [t2.values.title, t.title], [t2.values.status, t.status], [t2.values.procurement_method, t.method]]),
+    notice: swap(noticeHtml, [[notice.app_id, app], [noticePkg, no], [notice.tender_id_detail, t.tender]]),
+    contractRows: Array.from({ length: t.contracts ?? 0 }, (_, i) => swap(t4.html, [[t4.values.tender_id, t.tender], [t4.values.contract_id, `95${t.tender.slice(-4)}${i}`]])),
+    contractIds: Array.from({ length: t.contracts ?? 0 }, (_, i) => `95${t.tender.slice(-4)}${i}`),
+  });
+  const appWorld = {
+    app: APP_WORLD.app,
+    pkgIds: APP_WORLD.packages.map((p) => p.pkgId),
+    appRows: APP_WORLD.packages.map((p) => swap(t3.html, [[t3.values.app_id, APP_WORLD.app], [t3.values.package_id, p.pkgId], [t3.values.package_no, p.no], [t3.values.package_description, p.title], [t3.values.procurement_method, p.method]])),
+    tenders: [...APP_WORLD.packages.filter((p) => p.tender).map((p) => tenderOf(p, APP_WORLD.app, p.no)), tenderOf(APP_WORLD.decoy, APP_WORLD.decoy.app, APP_WORLD.decoy.no)],
+  };
   const ids = (w, i) => ({ pkg: `91${w.tender.slice(-4)}`, decoy: `92${w.tender.slice(-4)}`, contract: `93${w.tender.slice(-4)}${i}`, record: `94${w.tender.slice(-4)}${i}` });
   return LOOKUP_WORLD.map((w) => {
     const id = ids(w, 0);
@@ -104,7 +136,7 @@ function lookupWorld() {
       contractIds: Array.from({ length: w.contracts }, (_, i) => ids(w, i).contract),
       recordIds: Array.from({ length: w.records }, (_, i) => ids(w, i).record),
     };
-  }).concat([{ headers: { tender_info: t2.header, app_info: t3.header, contract_info: t4.header, experience_info: t5.header } }]);
+  }).concat([{ appWorld, headers: { tender_info: t2.header, app_info: t3.header, contract_info: t4.header, experience_info: t5.header } }]);
 }
 
 function layoutsOf(flowId) {
@@ -125,6 +157,7 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
   const worldAll = lookupWorld();
   const world = worldAll.slice(0, -1);
   const worldHeaders = worldAll.at(-1).headers;
+  const appWorld = worldAll.at(-1).appWorld;
   const pageRoutes = new Map(Object.entries(profile.flows).map(([id, f]) => [new URL(f.page.url, 'http://x').pathname, id]));
   const listRoutes = new Map(Object.keys(FLOWS).map((id) => [profile.flows[id].list.request.url, id]));
   const detailRoutes = new Map(Object.keys(FLOWS).map((id) => [profile.flows[id].detail.open.url, id]));
@@ -144,9 +177,32 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
     .replace(/(<label[^>]*id="t\dlab\d+_\d+"[^>]*>)[^<]*(<\/label>)/g, '$1$2');
   const officeField = (flowId) => profile.flows[flowId].filters.find((f) => f.id === 'procuring_entity')?.requestField;
 
+  const worldPage = (flowId, rows) => (rows.length
+    ? worldHeaders[flowId] + rows.join('') + `<input type="hidden" id="totalPages" value="1"><input type="hidden" id="cntTenBrief" value="${rows.length}">`
+    : read(`${FLOWS[flowId].prefix}/list-empty`));
+
+  /** M15 L2: the APP world's answers: the APP's packages, a search by method, and its tenders' contracts. */
+  function appWorldList(flowId, form, value) {
+    const shown = appWorld.tenders.filter((t) => !(t.ltm && !state.loggedIn));
+    if (flowId === 'app_info') return value === appWorld.app ? worldPage(flowId, appWorld.appRows) : null;
+    if (flowId === 'tender_info' && !value) {
+      // Only the method is simulated of the search's facts; enough to tell the packages apart.
+      // Only a search for one method (not 0, all) with a date window is a package's; a Flow 2 run's own get the ordinary rows.
+      const method = (form.get('procMethod') ?? '').trim();
+      const dated = (form.get(profile.lookup.appMode.dates.from) ?? '').trim();
+      return method && method !== '0' && dated ? worldPage(flowId, shown.filter((t) => t.code === method).map((t) => t.row)) : null;
+    }
+    const t = appWorld.tenders.find((x) => x.tender === value);
+    if (!t) return null;
+    if (flowId === 'tender_info') return worldPage(flowId, shown.includes(t) ? [t.row] : []);
+    return worldPage(flowId, flowId === 'contract_info' ? t.contractRows : []);
+  }
+
   /** M15: an ID search for a tender of the lookup world; null for any other search. */
   function worldList(flowId, form) {
     const value = (form.get(FLOWS[flowId].searchField) ?? '').trim();
+    const fromApp = appWorldList(flowId, form, value);
+    if (fromApp !== null) return fromApp;
     if (!value) return null;
     const w = world.find((x) => (flowId === 'app_info' ? x.app : x.tender) === value);
     if (!w) return null;
@@ -157,6 +213,10 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
 
   /** M15: a detail page of the lookup world; null for any other. */
   function worldDetail(flowId, id) {
+    const t = appWorld.tenders.find((x) => x.tender === id);
+    if (flowId === 'tender_info' && t) return t.ltm && !state.loggedIn ? read('flow2/notice-refused') : t.notice;
+    if (flowId === 'app_info' && appWorld.pkgIds.includes(id)) return read('flow3/package-works');
+    if (flowId === 'contract_info' && appWorld.tenders.some((x) => x.contractIds.includes(id))) return read('flow4/contract-new');
     if (flowId === 'tender_info') {
       const w = world.find((x) => x.tender === id);
       if (!w) return null;

@@ -192,10 +192,22 @@ export function renderRun(run, actions, flowName) {
     // D85: stage by stage, so the stage under way and how far it has got.
     const pass = run.lookup.pass ?? 0;
     const now = cfg.stages.find((s) => s.id === cfg.order[pass]);
-    if (now && run.phase !== 'done' && run.status !== 'finished' && run.status !== 'stopped') numbers.push(['Stage now', `${now.name}, ${pass + 1} of ${cfg.order.length}: ${n((run.lookup.cursor ?? -1) + 1)} of ${n(total)} done`]);
-    numbers.push([`${cfg.inputPlural} through every stage`, `${n(done)} of ${n(total)}`]);
+    const going = run.phase !== 'done' && run.status !== 'finished' && run.status !== 'stopped';
+    if (cfg.mode === 'app') {
+      // M15 L2: first each APP's list, then each package stage by stage. Rows aren't numbered by package, so steps count.
+      const steps = run.lookup.steps ?? 0;
+      const packages = run.lookup.packages ?? 0;
+      if (going && pass === 0) numbers.push(['Stage now', `Reading the APP lists: ${n(Math.min(steps, total))} of ${n(total)} ${cfg.inputPlural}`]);
+      else if (going && now) numbers.push(['Stage now', `${now.name}, ${pass + 1} of ${cfg.order.length}: ${n(Math.max(0, steps - total - packages * (pass - 1)))} of ${n(packages)} packages done`]);
+      const plan = tally.plan ?? {};
+      numbers.push([cfg.inputPlural, `${n((plan.found ?? 0) + (plan.none ?? 0))} of ${n(total)} read${plan.found ? ` · ${n(plan.found)} with packages` : ''}${plan.none ? ` · ${n(plan.none)} not found` : ''}`]);
+      if (pass > 0) numbers.push(['Packages through every stage', `${n(done)} of ${n(packages)}`]);
+    } else {
+      if (going && now) numbers.push(['Stage now', `${now.name}, ${pass + 1} of ${cfg.order.length}: ${n((run.lookup.cursor ?? -1) + 1)} of ${n(total)} done`]);
+      numbers.push([`${cfg.inputPlural} through every stage`, `${n(done)} of ${n(total)}`]);
+    }
     for (const stage of cfg.stages.filter((s) => s.ticked)) {
-      const counts = Object.entries(tally[stage.id] ?? {}).sort((a, b) => b[1] - a[1]).map(([result, c]) => `${resultText(stage.id, result)} ${n(c)}`);
+      const counts = Object.entries(tally[stage.id] ?? {}).sort((a, b) => b[1] - a[1]).map(([result, c]) => `${resultText(stage.id, result, undefined, stage.byPackage)} ${n(c)}`);
       if (counts.length) numbers.push([stage.name, counts.join(' · ')]);
     }
     numbers.push(['Detail pages read', n(run.stats.detailDone)]);

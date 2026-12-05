@@ -127,6 +127,52 @@ test('logged out, from any e-GP page: paste, tick, trace, and a file with one ro
   }
 });
 
+test('APP IDs, logged out: each package traced to its tender and proved on the notice; LTM left out with a warning (M15 L2, D86)', async () => {
+  const t = await setup();
+  try {
+    await t.panel.locator('#lookup-open').click();
+    await t.panel.locator('button[data-mode="app"]').click();
+    await expect(t.panel.locator('button[data-mode="app"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(t.panel.locator('#sheet')).toContainText('LTM and RFQ packages will be left out');
+    await t.panel.locator('#lookup-ids').fill('8200001\n8200077');
+    await expect(t.panel.locator('#lookup-count')).toHaveText('2 APP IDs.');
+    for (const stage of ['app', 'tender']) {
+      await expect(t.panel.locator(`input[data-stage="${stage}"]`)).toBeChecked();
+      await expect(t.panel.locator(`input[data-stage="${stage}"]`)).toBeDisabled();
+    }
+    await t.panel.locator('input[data-stage="contract"]').check();
+    await expect(t.panel.locator('#lookup-estimate')).toContainText('for every 10 packages');
+
+    await t.panel.locator('#lookup-start').click();
+    await expect(t.panel.locator('#run-state')).toHaveText('Finished', { timeout: 60000 });
+    await expect(t.panel.locator('#flow-name')).toHaveText('Lookup by APP ID');
+    await expect(t.panel.locator('#run-numbers')).toContainText('3 of 3');
+
+    const file = await downloaded(t);
+    const pkgNo = 'APP: Package No';
+    // One row per package, in the APP's order; an APP with none has one row saying so.
+    expect(file.data.map((r) => [String(r['APP ID']), r[pkgNo] ?? null])).toEqual([['8200001', 'AP/2026/001'], ['8200001', 'AP/2026/002'], ['8200001', 'AP/2026/003'], ['8200077', null]]);
+    const [one, two, three, none] = file.data;
+    expect([one['Tender: result'], String(one['Tender: Tender/Proposal ID']), one['Tender: how found'], one['Contract: result']]).toEqual(['Found', '7200001', 'Same title, confirmed on the notice', 'Found']);
+    expect(two['Tender: result']).toBe('Left out: LTM, needs login');
+    expect([three['Tender: result'], three['Contract: result']]).toEqual(['No tender found', 'Not reached']);
+    expect(none['APP: result']).toBe('Not found');
+    // The LTM package was never searched for; the other APP's tender was never taken.
+    expect(file.data.map((r) => String(r['Tender: Tender/Proposal ID'] ?? ''))).not.toContain('7200009');
+    const about = file.about.map((r) => r.join(' | ')).join('\n');
+    expect(about).toContain('Lookup by APP ID');
+    expect(about).toContain('Packages traced | 3 of 3');
+    expect(about).toContain('LTM and RFQ tenders aren\'t listed when logged out');
+
+    // The mode is remembered for next time.
+    await t.panel.locator('#run-new').click();
+    await t.panel.locator('#lookup-open').click();
+    await expect(t.panel.locator('button[data-mode="app"]')).toHaveAttribute('aria-checked', 'true');
+  } finally {
+    await t.close();
+  }
+});
+
 test('logged in, from a report page: the entry is there too, and an LTM tender is found with its APP', async () => {
   const t = await setup({ loggedIn: true, start: profile.flows.contract_info.page.url });
   try {

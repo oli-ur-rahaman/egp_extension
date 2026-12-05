@@ -1,8 +1,8 @@
 // @ts-nocheck: draws from the profile's free-form JSON. Behaviour is covered by tests/e2e/lookup.spec.js.
-// M15 Lookup by ID (D57, D85): paste IDs, tick stages, open a stage to its groups and a group to its fields, see the time, start.
+// M15 Lookup by ID (D57, D85; L2 APP IDs, D86): paste IDs, tick stages, open a stage to its groups and a group to its fields, see the time, start.
 // D85: Tender is always run; every stage's search row is always kept; ticking a stage takes all its fields, to untick from.
 
-import { estimateLookup, lookupConfig, parseIds, stageGroups } from '../shared/lookup.js';
+import { estimateLookup, estimateLookupApp, lookupConfig, parseIds, stageGroups } from '../shared/lookup.js';
 import { h, icon } from './icons.js';
 import { banner } from './view.js';
 
@@ -19,19 +19,32 @@ function fold(label, body) {
 }
 
 /**
- * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[] } | null, onStart: (choice: any) => void, onClose: () => void }} input
+ * M15 L2: the sheet in either mode, Tender IDs or APP IDs; switching redraws it. The ticks carry over.
+ * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[], mode?: string } | null, onStart: (choice: any) => void, onClose: () => void }} input
  */
-export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClose }) {
+export function buildLookupSheet(input) {
+  const holder = h('div', { style: 'display:contents' });
+  const draw = (remembered) => holder.replaceChildren(buildSheet({ ...input, remembered, onMode: (mode, kept) => draw({ ...kept, mode }) }));
+  draw(input.remembered);
+  return holder;
+}
+
+function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode }) {
   const section = profile.lookup;
   const pacing = profile.pageStates.pacing;
+  const app = section.appMode && remembered?.mode === 'app' ? section.appMode : null;
+  const mode = app ? 'app' : 'tender';
+  const words = app ? app.input : section.input;
+  /** APP mode: the APP and Tender stages always run, so they're shown ticked and fixed. */
+  const isAlways = (stage) => !!stage.always || (!!app && (stage.id === app.appStage || stage.id === app.tenderStage));
   const known = new Set(section.stages.flatMap((s) => stageGroups(profile, s).flatMap((g) => g.fields.map((f) => f.id))));
-  const ticked = new Set([...(remembered?.ticked ?? []).filter((id) => section.stages.some((s) => s.id === id)), ...section.stages.filter((s) => s.always).map((s) => s.id)]);
+  const ticked = new Set([...(remembered?.ticked ?? []).filter((id) => section.stages.some((s) => s.id === id)), ...section.stages.filter(isAlways).map((s) => s.id)]);
   const chosen = new Set((remembered?.chosen ?? []).filter((id) => known.has(id)));
   /** The fields a user can tick or untick: a search row is always kept (D85). */
   const optional = (stage) => stageGroups(profile, stage).filter((g) => g.kind !== 'list').flatMap((g) => g.fields);
   let parsed = { ids: [], repeats: 0, bad: [] };
 
-  const input = h('textarea', { id: 'lookup-ids', rows: '6', spellcheck: 'false', autocomplete: 'off', 'aria-label': section.input.plural, placeholder: `Paste ${section.input.plural}: one per line, or separated by commas or spaces. A column copied from Excel works.` });
+  const input = h('textarea', { id: 'lookup-ids', rows: '6', spellcheck: 'false', autocomplete: 'off', 'aria-label': words.plural, placeholder: `Paste ${words.plural}: one per line, or separated by commas or spaces. A column copied from Excel works.` });
   const countLine = h('p', { id: 'lookup-count', class: 'hint' });
   const badLine = h('p', { id: 'lookup-bad', class: 'hint warn', hidden: true });
   const box = h('div', { id: 'lookup-estimate', class: 'estimate' });
@@ -41,29 +54,42 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
   const agreeWords = h('span', {});
   const agreeLine = h('label', { id: 'lookup-agree-line', class: 'cluster agree', hidden: true }, agree, agreeWords);
   let mustAgree = false;
+  // M15 L2: which IDs are given. The ticks carry over; the pasted IDs don't, as they're a different kind.
+  const modeSwitch = section.appMode && h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'What the IDs are', id: 'lookup-mode' },
+    ...[['tender', section.input.plural], ['app', section.appMode.input.plural]].map(([value, label]) => h('button', {
+      type: 'button', role: 'radio', 'data-mode': value, 'aria-checked': String(value === mode), class: value === mode ? 'on' : '',
+      onclick: () => { if (value !== mode) onMode(value, { ticked: [...ticked], chosen: [...chosen] }); },
+    }, label)));
   /** Redraws of each stage's ticks and counts. */
   const shows = [];
 
   function refresh() {
-    parsed = parseIds(input.value, section.input.pattern);
+    parsed = parseIds(input.value, words.pattern);
     const count = parsed.ids.length;
-    countLine.textContent = count === 0 ? `No ${section.input.plural} yet.` : `${n(count)} ${count === 1 ? section.input.name : section.input.plural}${parsed.repeats ? `; ${n(parsed.repeats)} ${parsed.repeats === 1 ? 'repeat' : 'repeats'} left out` : ''}.`;
+    countLine.textContent = count === 0 ? `No ${words.plural} yet.` : `${n(count)} ${count === 1 ? words.name : words.plural}${parsed.repeats ? `; ${n(parsed.repeats)} ${parsed.repeats === 1 ? 'repeat' : 'repeats'} left out` : ''}.`;
     badLine.hidden = !parsed.bad.length;
-    badLine.textContent = parsed.bad.length ? `Not ${section.input.plural}, left out: ${parsed.bad.slice(0, 8).join(', ')}${parsed.bad.length > 8 ? ` and ${n(parsed.bad.length - 8)} more` : ''}.` : '';
+    badLine.textContent = parsed.bad.length ? `Not ${words.plural}, left out: ${parsed.bad.slice(0, 8).join(', ')}${parsed.bad.length > 8 ? ` and ${n(parsed.bad.length - 8)} more` : ''}.` : '';
     for (const show of shows) show();
-    const cfg = lookupConfig(profile, { ticked: [...ticked], chosen: [...chosen] }, {});
+    const cfg = lookupConfig(profile, { ticked: [...ticked], chosen: [...chosen], mode }, {}, { loggedIn });
     const why = [];
-    if (!count) why.push(`Paste at least one ${section.input.name}.`);
+    if (!count) why.push(`Paste at least one ${words.name}.`);
 
     reasons.replaceChildren(...why.map((r) => h('li', {}, r)));
     reasons.hidden = !why.length;
-    if (count && cfg.stages.length) {
+    if (count && cfg.stages.length && app) {
+      // The packages are known only once each APP is read, so the time is given per 10 packages (M15 L2).
+      const time = estimateLookupApp({ pacing, cfg });
+      box.replaceChildren(
+        h('b', {}, `${time.text} for every 10 packages`),
+        h('span', { class: 'parts' }, `First each APP's package list, then for each package: ${cfg.order.slice(1).map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}, stage by stage. An APP often has 10 to 40 packages. The run shows the time left once the lists are read.`));
+      mustAgree = false;
+    } else if (count && cfg.stages.length) {
       const time = estimateLookup({ pacing, count, cfg });
       const pages = cfg.stages.filter((s) => s.detail).length;
       box.replaceChildren(...[
         h('b', {}, time.text),
-        h('span', { class: 'parts' }, `At most ${n(cfg.stages.length + pages)} requests for each ${section.input.name}: ${cfg.order.map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}, stage by stage${pages ? `, with ${pages} detail ${pages === 1 ? 'page' : 'pages'}` : ''}. Fewer where a stage is skipped by Status.`),
-        time.batch && h('p', { class: 'hint warn', id: 'lookup-batch' }, `Over 6 hours. To keep a run to one sitting, give about ${n(time.batch)} ${section.input.plural} at a time. Progress is saved if you stop.`),
+        h('span', { class: 'parts' }, `At most ${n(cfg.stages.length + pages)} requests for each ${words.name}: ${cfg.order.map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}, stage by stage${pages ? `, with ${pages} detail ${pages === 1 ? 'page' : 'pages'}` : ''}. Fewer where a stage is skipped by Status.`),
+        time.batch && h('p', { class: 'hint warn', id: 'lookup-batch' }, `Over 6 hours. To keep a run to one sitting, give about ${n(time.batch)} ${words.plural} at a time. Progress is saved if you stop.`),
         time.sprints > 1 && h('p', { class: 'hint' }, `In about ${time.sprints} sprints of up to ${pacing.sprintHours} hours. The run pauses after each one; Resume starts the next. One file at the end.`),
       ].filter(Boolean));
       mustAgree = time.level === 'unrealistic';
@@ -84,7 +110,7 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
     const groups = stageGroups(profile, stage);
     const all = optional(stage);
     const rowFields = groups.filter((g) => g.kind === 'list').flatMap((g) => g.fields).length;
-    const stageBox = h('input', { type: 'checkbox', 'data-stage': stage.id, 'aria-label': `${stage.name} stage`, ...(stage.always ? { checked: true, disabled: true } : {}) });
+    const stageBox = h('input', { type: 'checkbox', 'data-stage': stage.id, 'aria-label': `${stage.name} stage`, ...(isAlways(stage) ? { checked: true, disabled: true } : {}) });
     const summary = h('small', { 'data-stage-count': stage.id });
     const groupBlocks = groups.map((group) => {
       const count = h('small', { 'data-count': group.id });
@@ -132,7 +158,7 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
       stageBox.checked = ticked.has(stage.id);
       const on = all.filter((f) => chosen.has(f.id)).length;
       const row = `search row (${rowFields} fields)`;
-      summary.textContent = !ticked.has(stage.id) ? `${groups.length} groups, ${rowFields + all.length} fields` : on === all.length ? `Everything: ${row} and all ${all.length} detail fields` : on ? `Its ${row} and ${on} of ${all.length} detail fields` : stage.always ? `Always, first: its ${row}. Open it to read the notice too` : `Its ${row} only`;
+      summary.textContent = !ticked.has(stage.id) ? `${groups.length} groups, ${rowFields + all.length} fields` : on === all.length ? `Everything: ${row} and all ${all.length} detail fields` : on ? `Its ${row} and ${on} of ${all.length} detail fields` : isAlways(stage) ? `Always: its ${row}${app ? ', and its page is read' : ''}. Open it to keep more fields` : `Its ${row} only`;
     });
     stageBox.addEventListener('change', () => {
       // D85: a stage ticked takes all its fields; untick what isn't wanted.
@@ -147,7 +173,8 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
     });
     const later = [stage.skipWhen && `Not checked for tenders whose Status is ${stage.skipWhen.label}`, stage.needsFound && `nor where ${section.stages.find((s) => s.id === stage.needsFound)?.name ?? stage.needsFound} found none`].filter(Boolean);
     const body = h('div', { class: 'stage-body', hidden: true, id: `stage-${stage.id}` },
-      stage.from && h('p', { class: 'hint' }, `Found through the notice, so the Tender stage's notice is read too.`),
+      !app && stage.from && h('p', { class: 'hint' }, `Found through the notice, so the Tender stage's notice is read too.`),
+      app && stage.id === app.tenderStage && h('p', { class: 'hint' }, `Each package's tender is searched for by its office, nature, method, type, budget and planned date, then confirmed on the notice: its App ID and Package No. must match.`),
       later.length > 0 && h('p', { class: 'hint' }, `${later.join(', ')}: none can exist yet.`),
       ...groupBlocks);
     return h('div', { class: 'stage-group', 'data-stage-block': stage.id },
@@ -163,21 +190,28 @@ export function buildLookupSheet({ profile, loggedIn, remembered, onStart, onClo
       return;
     }
     go.disabled = true;
-    onStart({ ids: parsed.ids, repeats: parsed.repeats, bad: parsed.bad, ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });
+    onStart({ mode, ids: parsed.ids, repeats: parsed.repeats, bad: parsed.bad, ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });
   });
 
-  const sheet = h('div', { class: 'sheet', style: 'display:contents', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Lookup by ${section.input.name}` },
+  const sheet = h('div', { class: 'sheet', style: 'display:contents', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Lookup by ID' },
     h('header', { class: 'sheet-head' },
-      h('h2', {}, `Lookup by ${section.input.name}`),
+      h('h2', {}, 'Lookup by ID'),
       h('button', { id: 'lookup-close', type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: onClose }, icon('close'))),
     h('div', { class: 'plan-body' },
-      h('p', { class: 'plan-sub' }, `Follow ${section.input.plural} you already have through their APP, notice, contract and experience record. One row per ${section.input.name} in the file.`),
+      modeSwitch,
+      h('p', { class: 'plan-sub' }, app
+        ? `Give APP IDs: each APP's packages are listed, and each package is traced to its tender, contract and experience record. One row per package in the file.`
+        : `Follow ${words.plural} you already have through their APP, notice, contract and experience record. One row per ${words.name} in the file.`),
       h('div', { class: 'meta' }, h('span', { id: 'lookup-login', class: loggedIn ? 'chip on' : 'chip' }, loggedIn ? 'Logged in' : 'Logged out')),
-      !loggedIn && banner('warn', `LTM tenders aren't listed and their notices don't open when logged out, so their Tender and APP stages come back empty. Their contracts and experience records are still found. Log in to e-GP in this tab for the full picture.`, 'Some tenders will be missing'),
-      h('h3', { class: 'plan-h' }, section.input.plural),
+      // D86: logged out, LTM and RFQ tenders are hidden, so APP mode leaves those packages out rather than search for them.
+      !loggedIn && app && banner('warn', `LTM and RFQ tenders aren't listed when logged out, so packages with those methods are left out. The file says so for each, for example "Left out: LTM, needs login". Log in to e-GP in this tab to include them.`, 'LTM and RFQ packages will be left out'),
+      !loggedIn && !app && banner('warn', `LTM tenders aren't listed and their notices don't open when logged out, so their Tender and APP stages come back empty. Their contracts and experience records are still found. Log in to e-GP in this tab for the full picture.`, 'Some tenders will be missing'),
+      h('h3', { class: 'plan-h' }, words.plural),
       input, countLine, badLine,
       h('h3', { class: 'plan-h' }, 'Stages'),
-      h('p', { class: 'hint' }, 'Run stage by stage: Tender for every ID first, then APP, Contract and Experience. A ticked stage takes all its fields; open it to untick what you don\'t need. Its search row is always kept.'),
+      h('p', { class: 'hint' }, app
+        ? 'Run stage by stage: every APP\'s list first, then APP, Tender, Contract and Experience for every package. A ticked stage takes all its fields; open it to untick what you don\'t need. Its search row is always kept.'
+        : 'Run stage by stage: Tender for every ID first, then APP, Contract and Experience. A ticked stage takes all its fields; open it to untick what you don\'t need. Its search row is always kept.'),
       ...stageBlocks),
     h('footer', { class: 'plan-end' }, reasons, box, agreeLine,
       h('div', { class: 'plan-foot' },

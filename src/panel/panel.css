@@ -91,6 +91,14 @@ main { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; display:
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 1px solid var(--outline); border-radius: 8px; font-size: 12px; color: var(--text); }
 .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
 .chip.on::before { background: var(--ok); }
+/* M15 L2: a two-way choice, Material segmented-button style. */
+.segmented { display: flex; margin: 4px 0 8px; border: 1px solid var(--outline); border-radius: 20px; overflow: hidden; }
+.segmented button { flex: 1; height: 36px; padding: 0 12px; border: 0; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.segmented button + button { border-left: 1px solid var(--outline); }
+.segmented button:hover { background: var(--surface-2); }
+.segmented button.on { background: var(--primary-soft); color: var(--on-primary-soft); }
+.segmented button.on::before { content: "\2713\00a0"; }
+.segmented button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .matched { display: inline-flex; align-items: center; gap: 4px; }
 .matched svg.icon { width: 14px; height: 14px; color: var(--ok); }
 
