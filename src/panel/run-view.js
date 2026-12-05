@@ -201,14 +201,16 @@ export function renderRun(run, actions, flowName) {
       // M15 L2: first each APP's list, then each package stage by stage. Rows aren't numbered by package, so steps count.
       const steps = run.lookup.steps ?? 0;
       const packages = run.lookup.packages ?? 0;
-      const input = run.lookup.from ? (total === 1 ? 'APP search' : 'APP searches') : cfg.inputPlural;
-      if (going && pass === 0) numbers.push(['Stage now', `Reading the APP lists: ${n(Math.min(steps, total))} of ${n(total)} ${input}`]);
+      const input = run.lookup.from?.project ? (total === 1 ? 'financial year' : 'financial years') : run.lookup.from ? (total === 1 ? 'APP search' : 'APP searches') : cfg.inputPlural;
+      if (going && pass === 0) numbers.push(['Stage now', `Reading the APP lists: ${n(Math.min(run.lookup.tally.plan ? Object.values(run.lookup.tally.plan).reduce((a, b) => a + b, 0) : 0, total))} of ${n(total)} ${input} done`]);
+      // D90: a year read whole for a project's name: which page.
+      if (going && pass === 0 && run.lookup.planNow) numbers.push(['Now', run.lookup.planNow.text]);
       else if (going && now) numbers.push(['Stage now', `${now.name}, ${pass + 1} of ${cfg.order.length}: ${n(Math.max(0, steps - total - packages * (pass - 1)))} of ${n(packages)} packages done`]);
       // Insight 113: what the package under way is waiting on, so a long search is seen to move.
       const busy = run.lookup.now;
       if (going && busy) numbers.push(['Now', `${busy.package} (${n(Math.min(busy.index, packages))} of ${n(packages)}): ${busy.text}`]);
       const plan = tally.plan ?? {};
-      numbers.push([run.lookup.from ? 'APP search' : cfg.inputPlural, `${n((plan.found ?? 0) + (plan.none ?? 0))} of ${n(total)} read${plan.found ? ` · ${n(plan.found)} with packages` : ''}${plan.none ? ` · ${n(plan.none)} not found` : ''}`]);
+      numbers.push([run.lookup.from?.project ? 'Financial years' : run.lookup.from ? 'APP search' : cfg.inputPlural, `${n((plan.found ?? 0) + (plan.none ?? 0))} of ${n(total)} read${plan.found ? ` · ${n(plan.found)} with packages` : ''}${plan.none ? ` · ${n(plan.none)} not found` : ''}`]);
       if (pass > 0) numbers.push(['Packages through every stage', `${n(done)} of ${n(packages)}`]);
     } else {
       if (going && now) numbers.push(['Stage now', `${now.name}, ${pass + 1} of ${cfg.order.length}: ${n((run.lookup.cursor ?? -1) + 1)} of ${n(total)} done`]);

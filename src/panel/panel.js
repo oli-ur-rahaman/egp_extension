@@ -295,7 +295,9 @@ function projectHelp(profile, show) {
   /** @type {Record<string, any[]>} */
   const nodes = {};
   return {
-    years: () => read('years', pm.yearsSource, {}),
+    // The APP page's years, budget types and natures, read in one request (D90).
+    years: () => read('lists', pm.listsSource, {}).then((/** @type {any} */ lists) => lists.year ?? []),
+    narrows: () => read('lists', pm.listsSource, {}).then((/** @type {any} */ lists) => ({ budget: lists.budget ?? [], nature: lists.nature ?? [] })),
     projects: (/** @type {string} */ year) => read(`projects:${year}`, pm.projectsSource, { ...(pm.projectParams ?? {}), [pm.yearParam]: year }).then((/** @type {string} */ html) => parseOptions(html)),
     pickOrg: (/** @type {any} */ kept) => {
       const picker = /** @type {any} */ (buildPicker({

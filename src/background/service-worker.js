@@ -380,7 +380,7 @@ const handlers = {
     for (const old of await store.allRuns()) if (old.dismissed) await store.deleteRun(old.id);
     await chrome.storage.session.set({ runAlive: true });
     const size = profile.flows[cfg.stages[0].flowId].list.request.defaultSize;
-    return (await getEngine()).start({ tabId: tab.id, flowId: null, fields: {}, shown: [], loggedIn: !!session?.loggedIn, size, lookup: { cfg, ids, repeats, bad, searches, from: from ? { text: from.text, ...(from.project ? { project: true } : {}) } : null } });
+    return (await getEngine()).start({ tabId: tab.id, flowId: null, fields: {}, shown: [], loggedIn: !!session?.loggedIn, size, lookup: { cfg, ids, repeats, bad, searches, from: from ? { text: from.text, ...(from.project ? { project: true } : {}), ...(from.byName ? { byName: true } : {}) } : null } });
   },
   [MSG.RUN_STATE]: async ({ tabId }) => {
     const run = await runFor(tabId);

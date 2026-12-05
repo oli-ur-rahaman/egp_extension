@@ -279,10 +279,14 @@ function checkLookup(profile) {
   const project = profile.lookup.projectMode;
   if (project) {
     if (!mode) problems.push('lookup.projectMode needs lookup.appMode');
-    for (const id of [project.departmentSource, project.yearsSource, project.projectsSource]) if (!profile.sharedSources?.[id]) problems.push(`lookup.projectMode: source "${id}" doesn't exist`);
+    for (const id of [project.departmentSource, project.listsSource, project.projectsSource]) if (!profile.sharedSources?.[id]) problems.push(`lookup.projectMode: source "${id}" doesn't exist`);
     const appFlow = mode && stageIds.includes(mode.appStage) ? flowOf(mode.appStage) : null;
     const appFields = appFlow ? appFlow.filters.map((/** @type {any} */ f) => f.requestField) : [];
     if (appFlow) for (const field of Object.values(project.fields)) if (!appFields.includes(field)) problems.push(`lookup.projectMode: "${field}" isn't a request field of the APP search`);
+    if (appFlow) for (const field of Object.values(project.byName?.narrow ?? {})) if (!appFields.includes(field)) problems.push(`lookup.projectMode: byName.narrow "${field}" isn't a request field of the APP search`);
+    const lists = profile.sharedSources?.[project.listsSource]?.selects ?? {};
+    for (const key of ['year', ...(project.byName?.narrow ? ['budget', 'nature'] : [])]) if (!lists[key]) problems.push(`lookup.projectMode: source "${project.listsSource}" has no "${key}" list`);
+    if (appFlow && project.byName && !listKeys(appFlow).includes(project.byName.listKey)) problems.push(`lookup.projectMode: byName.listKey "${project.byName.listKey}" isn't a list key of the APP flow`);
   }
   return problems;
 }

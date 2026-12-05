@@ -22,7 +22,7 @@ function fold(label, body) {
 /**
  * M15 L2: the sheet in either mode, Tender IDs or APP IDs; switching redraws it. The ticks carry over.
  * D89: a third mode, Project: an organisation, a first financial year and a project; `project` reads the portal's lists.
- * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[], mode?: string, project?: any } | null, from?: any, project?: { years: () => Promise<{ value: string, text: string }[]>, projects: (year: string) => Promise<{ value: string, text: string }[]>, pickOrg: (kept: any) => void }, onStart: (choice: any) => void, onClose: () => void }} input
+ * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[], mode?: string, project?: any } | null, from?: any, project?: { years: () => Promise<{ value: string, text: string }[]>, projects: (year: string) => Promise<{ value: string, text: string }[]>, narrows: () => Promise<{ budget: { value: string, text: string }[], nature: { value: string, text: string }[] }>, pickOrg: (kept: any) => void }, onStart: (choice: any) => void, onClose: () => void }} input
  */
 export function buildLookupSheet(input) {
   const holder = h('div', { style: 'display:contents' });
@@ -45,7 +45,11 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   const mode = app ? 'app' : 'tender';
   const words = projectMode ? pm.input : app ? app.input : section.input;
   // D89: the project chosen so far, kept across redraws and runs.
-  const pick = { dept: remembered?.project?.dept ?? null, year: remembered?.project?.year ?? '', value: remembered?.project?.value ?? '', name: remembered?.project?.name ?? '' };
+  // D90: byName, when the project isn't in e-GP's lists: the name typed, matched on each package's Project Name.
+  const pick = { dept: remembered?.project?.dept ?? null, year: remembered?.project?.year ?? '', value: remembered?.project?.value ?? '', name: remembered?.project?.name ?? '', byName: !!remembered?.project?.byName, budget: remembered?.project?.budget ?? '', nature: remembered?.project?.nature ?? '' };
+  /** D90: the APP page's budget types and natures, to narrow a search by name. @type {{ budget: { value: string, text: string }[], nature: { value: string, text: string }[] } | null} */
+  let narrows = null;
+  const byNameOn = () => pick.byName && !!pm?.byName;
   /** @type {{ value: string, text: string }[] | null} */
   let years = null;
   /**
@@ -56,6 +60,8 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   let projects = null;
   /** Which years' lists are read so far, for the progress line. */
   let projectsRead = 0;
+  /** The project box, so what was typed carries over to a search by name. @type {HTMLInputElement | null} */
+  let comboInput = null;
   /** Every year from the first chosen to the latest the portal offers, oldest first. */
   const yearsFrom = () => (years && pick.year ? years.map((y) => y.value).filter((y) => startOf(y) >= startOf(pick.year)).sort((a, b) => startOf(a) - startOf(b)) : []);
   const kept = () => ({ ticked: [...ticked], chosen: [...chosen], project: { ...pick } });
@@ -103,9 +109,50 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
     ...years.map((y) => h('option', { value: y.value, selected: y.value === pick.year }, y.text))));
   }
   function drawProjects() {
-    if (!pick.year) return projectBox.replaceChildren(h('p', { class: 'hint' }, 'Choose the first financial year first.'));
+    if (byNameOn()) {
+      const typed = h('input', { id: 'lookup-project-name', type: 'text', autocomplete: 'off', spellcheck: 'false', value: pick.name, placeholder: 'Type the project name, or a part of it', 'aria-label': 'Project name, or a part of it', oninput: (e) => {
+        pick.name = e.target.value;
+        refresh();
+      } });
+      // The owner's idea: Budget Type and Procurement Nature shrink a year from about 185 pages to a few.
+      const hint = h('p', { class: 'hint', id: 'lookup-narrow-hint' });
+      const showHint = () => {
+        hint.textContent = pick.budget && pick.nature
+          ? 'Narrowed by both: a few pages a year, seconds each.'
+          : "Set Budget Type and Procurement Nature if you know them: a year then takes a few pages, not about 185 (PWD), about 10 minutes. A package with another budget type or nature isn't read.";
+      };
+      showHint();
+      const narrow = (key, label) => h('div', { class: 'narrow' },
+        h('label', { class: 'filter-label', for: `lookup-${key}` }, label),
+        narrows
+          ? h('select', { id: `lookup-${key}`, onchange: (e) => {
+            pick[key] = e.target.value;
+            showHint();
+            refresh();
+          } }, h('option', { value: '', selected: !pick[key] }, 'All'), ...narrows[key].map((o) => h('option', { value: o.value, selected: o.value === pick[key] }, o.text)))
+          : h('p', { class: 'hint' }, 'Reading from e-GP…'));
+      return projectBox.replaceChildren(typed,
+        h('p', { class: 'hint' }, 'Every package of the organisation in each year is read, and kept when its Project Name contains this text. A part that only this project has is best, for example 151-Bed.'),
+        narrow('budget', 'Budget Type'),
+        narrow('nature', 'Procurement Nature'),
+        hint,
+        h('button', { id: 'lookup-by-list', type: 'button', class: 'btn text', onclick: () => {
+          pick.byName = false;
+          pick.name = '';
+          drawProjects();
+          refresh();
+        } }, "Choose from e-GP's list instead"));
+    }
+    const byNameLink = pm.byName && h('button', { id: 'lookup-by-name', type: 'button', class: 'btn text', onclick: () => {
+      pick.byName = true;
+      pick.value = '';
+      pick.name = comboInput?.value ?? '';
+      drawProjects();
+      refresh();
+    } }, 'Not in the list? Search by the name you type');
+    if (!pick.year) return projectBox.replaceChildren(h('p', { class: 'hint' }, 'Choose the first financial year first.'), byNameLink || '');
     const span = yearsFrom();
-    if (!projects) return projectBox.replaceChildren(h('p', { class: 'hint', id: 'lookup-project-progress' }, span.length ? `Reading the project lists from e-GP: ${projectsRead} of ${span.length} years…` : 'Reading the financial years from e-GP…'));
+    if (!projects) return projectBox.replaceChildren(h('p', { class: 'hint', id: 'lookup-project-progress' }, span.length ? `Reading the project lists from e-GP: ${projectsRead} of ${span.length} years…` : 'Reading the financial years from e-GP…'), byNameLink || '');
     const list = projects;
     const box = combo({ id: 'lookup-project', value: pick.value, options: [{ value: '', text: '' }, ...list], onChange: (value) => {
       pick.value = value;
@@ -113,8 +160,9 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
       drawProjects();
       refresh();
     } });
-    box.querySelector('input').placeholder = 'Type part of the project name';
-    projectBox.replaceChildren(box, h('p', { class: 'hint' }, `${n(list.length)} projects in e-GP's lists for ${span[0]}${span.length > 1 ? ` to ${span.at(-1)}` : ''}, of every organisation. Type to narrow.`));
+    comboInput = box.querySelector('input');
+    comboInput.placeholder = 'Type part of the project name';
+    projectBox.replaceChildren(box, h('p', { class: 'hint' }, `${n(list.length)} projects in e-GP's lists for ${span[0]}${span.length > 1 ? ` to ${span.at(-1)}` : ''}, of every organisation. Type to narrow.`), byNameLink || '');
   }
   /** Each year's list in turn, one request a year, joined by the project's name; the latest year's spelling is shown. */
   async function loadProjects() {
@@ -166,6 +214,13 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   if (projectMode) {
     drawYears();
     drawProjects();
+    if (pm.byName) project.narrows().then((lists) => {
+      narrows = lists;
+      // Kept only while e-GP still offers them.
+      if (pick.budget && !lists.budget.some((o) => o.value === pick.budget)) pick.budget = '';
+      if (pick.nature && !lists.nature.some((o) => o.value === pick.nature)) pick.nature = '';
+      if (byNameOn()) drawProjects();
+    }, () => {});
     project.years().then((list) => {
       years = list;
       drawYears();
@@ -189,7 +244,7 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
     if (projectMode) {
       if (!pick.dept) why.push('Choose the organisation.');
       if (!pick.year) why.push('Choose the first financial year.');
-      if (!pick.value) why.push('Choose the project.');
+      if (byNameOn() ? pick.name.trim().length < 3 : !pick.value) why.push(byNameOn() ? 'Type at least 3 letters of the project name.' : 'Choose the project.');
     } else if (!count) why.push(`Paste at least one ${words.name}.`);
 
     reasons.replaceChildren(...why.map((r) => h('li', {}, r)));
@@ -321,9 +376,15 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
       const list = parsed.ids;
       // Each year's number is known from its list; a year whose list hasn't the project is looked at again by the run, and skipped.
       const numbers = projects?.find((o) => o.value === pick.value)?.numbers ?? {};
-      const searches = list.map((y) => ({ key: y, label: y, project: pick.name, fields: { [f.department]: pick.dept.id, [f.year]: y, ...(numbers[y] ? { [f.project]: numbers[y] } : {}) } }));
-      const text = `${pick.name} (${pick.dept.name}), ${list[0]}${list.length > 1 ? ` to ${list.at(-1)}` : ''}`;
-      onStart({ mode, sheetMode, project: { ...pick }, from: { searches, text, rows: 0, project: true }, ids: list, repeats: 0, bad: [], ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });
+      const name = pick.name.trim();
+      // D90: by the name typed, each year is searched by organisation and year only, and the packages kept by Project Name.
+      const searches = list.map((y) => (byNameOn()
+        ? { key: y, label: y, projectText: name, fields: { [f.department]: pick.dept.id, [f.year]: y, ...(pick.budget ? { [pm.byName.narrow.budget]: pick.budget } : {}), ...(pick.nature ? { [pm.byName.narrow.nature]: pick.nature } : {}) } }
+        : { key: y, label: y, project: pick.name, fields: { [f.department]: pick.dept.id, [f.year]: y, ...(numbers[y] ? { [f.project]: numbers[y] } : {}) } }));
+      const years = `${list[0]}${list.length > 1 ? ` to ${list.at(-1)}` : ''}`;
+      const narrowed = byNameOn() ? [narrows?.budget.find((o) => o.value === pick.budget)?.text, narrows?.nature.find((o) => o.value === pick.nature)?.text].filter(Boolean) : [];
+      const text = byNameOn() ? `Project Name containing "${name}" (${pick.dept.name}${narrowed.length ? `; ${narrowed.join(', ')} only` : ''}), ${years}` : `${pick.name} (${pick.dept.name}), ${years}`;
+      onStart({ mode, sheetMode, project: { ...pick }, from: { searches, text, rows: 0, project: true, byName: byNameOn() }, ids: list, repeats: 0, bad: [], ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });
       return;
     }
     onStart({ mode, from, ids: parsed.ids, repeats: parsed.repeats, bad: parsed.bad, ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });

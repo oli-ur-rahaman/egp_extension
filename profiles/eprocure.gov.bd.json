@@ -1,7 +1,7 @@
 {
   "$comment": "Site Profile: everything the tool knows about the portal. Evidence: docs/recon/. Decisions (D#): docs/PROJECT_PLAN.md section 8. Selectors and cell splits are proven against saved pages in stage B2.",
   "site": { "host": "www.eprocure.gov.bd", "baseUrl": "https://www.eprocure.gov.bd", "language": "English" },
-  "profileVersion": "1.13.0",
+  "profileVersion": "1.14.0",
   "capturedAt": "2026-11-06",
   "pageStates": {
     "loginForm": "#txtPassword",
@@ -63,12 +63,12 @@
       "answer": "optionsHtml",
       "note": "param1 is the budget word from valueMap; empty when none is chosen. startDate is the financial year's text."
     },
-    "appYears": {
+    "appSearchLists": {
       "url": "/resources/common/AdvAPPSearch.jsp",
       "method": "GET",
       "answer": "selectOptions",
-      "select": "#cmbYear",
-      "note": "D89: the financial years the APP search offers, read from its own page (2026-11-05: 2027-2028 down to older years)."
+      "selects": { "year": "#cmbYear", "budget": "#cmbBudget", "nature": "#cmbNature" },
+      "note": "D89, D90: the APP search page's own lists, read from it in one request: its financial years (2026-11-05: 2027-2028 down to older years), budget types (1 Development, 2 Revenue, 3 Own fund) and procurement natures."
     }
   },
   "lookup": {
@@ -118,11 +118,12 @@
       "$comment": "D89 (owner, 2026-12-06): Lookup by Project, its own flow. The user picks an organisation, a first financial year and a project from that year's list; every year from it to the latest the APP search offers is searched by organisation, year and project only, then each APP's packages go on as in Lookup by APP ID. The project list is per year for the whole country (insight 106), and a project's number may differ by year, so each later year's number is found by the project's name.",
       "input": { "name": "Project", "plural": "Projects" },
       "departmentSource": "departmentTree",
-      "yearsSource": "appYears",
+      "listsSource": "appSearchLists",
       "projectsSource": "appProjectCombo",
       "yearParam": "startDate",
       "projectParams": { "param1": "" },
-      "fields": { "department": "departmentId", "year": "financialYear", "project": "project" }
+      "fields": { "department": "departmentId", "year": "financialYear", "project": "project" },
+      "byName": { "listKey": "project_name", "maxPages": 400, "narrow": { "budget": "budgetType", "nature": "procNature" }, "note": "The owner (2026-12-06): with Budget Type and Procurement Nature set as well, PWD's year shrinks to 20-40 pages of 10, so 2-4 pages of 100. D90 (owner, 2026-12-06): a project missing from e-GP's own project lists (the 151-Bed Upazila Health Complexes project, insight 117) is found by the name typed: every package of the organisation in each year is read, and kept when its list row's Project Name contains the text. The list shows a package's Project Name (148 of 268 captured rows). PWD + 2024-2025 = 1,841 pages at 10 rows, so about 185 pages of 100 a year; 400 pages is the limit per year." }
     },
     "stages": [
       {

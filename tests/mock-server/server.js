@@ -91,6 +91,8 @@ export const PROJECT_WORLD = {
   decoy: { name: 'Mock Project Alphabet', number: '5199' },
   // A project whose APPs start in a later year: only that year's list and after hold it (the owner's 151-Bed project).
   late: { name: 'Mock Project Late Start', from: '2026-2027', number: '5400' },
+  // D90: a project in no project list at all, found only by the Project Name its packages show in the APP search.
+  unlisted: 'Upgrading of Mock Upazila Health Complexes to 151-Bed by the Public Works Department',
 };
 
 const swap = (html, pairs) => pairs.reduce((out, [from, to]) => (from ? out.split(from).join(to) : out), html);
@@ -130,6 +132,8 @@ function lookupWorld() {
     pkgIds: APP_WORLD.packages.map((p) => p.pkgId),
     // D87: the organisation is a must; PWD's ID is known without asking the department list.
     appRows: APP_WORLD.packages.map((p) => swap(t3.html, [[t3.values.organization, 'Public Works Department (PWD)'], [t3.values.app_id, APP_WORLD.app], [t3.values.package_id, p.pkgId], [t3.values.package_no, p.no], [t3.values.package_description, p.title], [t3.values.procurement_method, p.method]])),
+    // D90: the same packages, under the project no list has.
+    namedRows: APP_WORLD.packages.map((p) => swap(t3.html, [[t3.values.organization, 'Public Works Department (PWD)'], [t3.values.app_id, APP_WORLD.app], [t3.values.package_id, p.pkgId], [t3.values.package_no, p.no], [t3.values.package_description, p.title], [t3.values.procurement_method, p.method], [t3.values.project_name, PROJECT_WORLD.unlisted]])),
     tenders: [...APP_WORLD.packages.filter((p) => p.tender).map((p) => tenderOf(p, APP_WORLD.app, p.no)), tenderOf(APP_WORLD.decoy, APP_WORLD.decoy.app, APP_WORLD.decoy.no)],
   };
   const ids = (w, i) => ({ pkg: `91${w.tender.slice(-4)}`, decoy: `92${w.tender.slice(-4)}`, contract: `93${w.tender.slice(-4)}${i}`, record: `94${w.tender.slice(-4)}${i}` });
@@ -205,6 +209,11 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
       const year = (form.get(profile.lookup.projectMode.fields.year) ?? '').trim();
       if (Object.values(PROJECT_WORLD.numbers).includes(project) || project === PROJECT_WORLD.decoy.number) {
         return worldPage(flowId, project === PROJECT_WORLD.numbers[PROJECT_WORLD.appYear] && year === PROJECT_WORLD.appYear ? appWorld.appRows : []);
+      }
+      // D90: an organisation's whole year, with no project: other projects' packages, and in its year the unlisted project's.
+      if (state.projectNameSearch && !project && !value && year) {
+        const others = data.app_info.rows.slice(0, 4).map((r) => r.html);
+        return worldPage(flowId, year === PROJECT_WORLD.appYear ? [...others.slice(0, 2), ...appWorld.namedRows, ...others.slice(2)] : others);
       }
     }
     if (flowId === 'app_info') return value === appWorld.app || (!value && state.appWorldSearch) ? worldPage(flowId, appWorld.appRows) : null;
@@ -365,6 +374,8 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
     setLoggedIn(value) { state.loggedIn = value; },
     /** M15-T16: an APP page search answers with the APP world's packages, as a project's would. @param {boolean} value */
     useAppWorldSearch(value) { state.appWorldSearch = value; },
+    /** D90: an APP search by organisation and year answers with the unlisted project's packages among others. @param {boolean} value */
+    useProjectNameSearch(value) { state.projectNameSearch = value; },
     /** Row IDs held for a flow, so a test can check for losses. */
     rowIds: (flowId) => data[flowId].rows.map((r) => r.id),
     /** Row IDs that belong to an office. */

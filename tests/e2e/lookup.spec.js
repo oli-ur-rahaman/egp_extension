@@ -241,6 +241,58 @@ test('Project > APP > Tender: organisation, first year and project; every year t
   }
 });
 
+test('Project by the name typed (D90): a project in no e-GP list is found by the Project Name its packages show', async () => {
+  const t = await setup();
+  try {
+    t.portal.useProjectNameSearch(true);
+    await t.panel.locator('#lookup-open').click();
+    await t.panel.locator('button[data-mode="project"]').click();
+    await t.panel.locator('#lookup-org').click();
+    const node = t.panel.locator('.tree .node').first();
+    const org = (await node.textContent()).trim();
+    await node.click();
+    await t.panel.locator('#lookup-year').selectOption('2024-2025');
+    await t.panel.locator('#lookup-by-name').click();
+    await expect(t.panel.locator('#lookup-reasons')).toContainText('Type at least 3 letters of the project name.');
+    await t.panel.locator('#lookup-project-name').fill('151-bed');
+    // The owner's idea: Budget Type and Procurement Nature narrow each year's search to a few pages.
+    await t.panel.locator('#lookup-budget').selectOption({ label: 'Development' });
+    await t.panel.locator('#lookup-nature').selectOption('Works');
+    await expect(t.panel.locator('#lookup-narrow-hint')).toHaveText('Narrowed by both: a few pages a year, seconds each.');
+    await expect(t.panel.locator('#lookup-start')).toBeEnabled();
+    const listsAsked = () => t.portal.state.requests.filter((r) => r.path === profile.sharedSources.appProjectCombo.url).length;
+    const beforeStart = listsAsked();
+    await t.panel.locator('#lookup-start').click();
+    await expect(t.panel.locator('#run-state')).toHaveText('Finished', { timeout: 60000 });
+    await expect(t.panel.locator('#flow-name')).toHaveText('Project > APP > Tender');
+    await expect(t.panel.locator('#run-numbers')).toContainText('3 of 3');
+
+    // Each year searched by organisation and year only; no project list asked.
+    const f = profile.lookup.projectMode.fields;
+    const appSearches = t.portal.state.requests.filter((r) => r.path === profile.flows.app_info.list.request.url);
+    expect(appSearches.map((r) => r.fields[f.year])).toEqual(['2024-2025', '2025-2026', '2026-2027', '2027-2028']);
+    expect(appSearches.every((r) => !r.fields[f.project]?.trim() && r.fields[f.department])).toBe(true);
+    const narrow = profile.lookup.projectMode.byName.narrow;
+    expect(appSearches.every((r) => r.fields[narrow.budget] === '1' && r.fields[narrow.nature] === 'Works')).toBe(true);
+    expect(listsAsked()).toBe(beforeStart);
+
+    const file = await downloaded(t);
+    expect(file.data.map((r) => r['APP: Package No'])).toEqual(['AP/2026/001', 'AP/2026/002', 'AP/2026/003']);
+    const about = file.about.map((r) => r.join(' | ')).join('\n');
+    expect(about).toContain(`Project | Project Name containing "151-bed" (${org}; Development, Works only), 2024-2025 to 2027-2028`);
+    expect(about).toContain('Financial years | 2024-2025: 3 packages of 7 read; 2025-2026: none of 4 packages read');
+    expect(about).toContain('kept when its Project Name contains that text');
+
+    // Remembered: the name, not a list pick.
+    await t.panel.locator('#run-new').click();
+    await t.panel.locator('#lookup-open').click();
+    await expect(t.panel.locator('#lookup-project-name')).toHaveValue('151-bed');
+    await expect(t.panel.locator('#lookup-nature')).toHaveValue('Works');
+  } finally {
+    await t.close();
+  }
+});
+
 test('logged in, from a report page: the entry is there too, and an LTM tender is found with its APP', async () => {
   const t = await setup({ loggedIn: true, start: profile.flows.contract_info.page.url });
   try {

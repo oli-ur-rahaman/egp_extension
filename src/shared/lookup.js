@@ -371,7 +371,7 @@ function appModeConfig(profile, m, { offices = {}, today = Date.now(), loggedIn 
     today,
     // D89: Lookup by Project finds the project's number in each year's list.
     project: profile.lookup.projectMode
-      ? { source: profile.lookup.projectMode.projectsSource, yearParam: profile.lookup.projectMode.yearParam, params: profile.lookup.projectMode.projectParams ?? {}, fields: profile.lookup.projectMode.fields }
+      ? { source: profile.lookup.projectMode.projectsSource, yearParam: profile.lookup.projectMode.yearParam, params: profile.lookup.projectMode.projectParams ?? {}, fields: profile.lookup.projectMode.fields, byName: profile.lookup.projectMode.byName ?? null }
       : null,
   };
 }
@@ -408,12 +408,19 @@ export function applyPlan(row, step, answer, cfg) {
   p.packages ??= [];
   p.page = step.page;
   if (step.why) p.why = step.why;
+  // D90: a project found by the name typed: every package of the year is read, and kept when its Project Name has the text.
+  const byName = row.search?.projectText && m.project?.byName ? m.project.byName : null;
+  const text = byName ? projectKey(row.search.projectText) : '';
   for (const r of answer.empty ? [] : answer.rows ?? []) {
     if ((!row.search && digits(r.values[m.appIdKey]) !== digits(row.key)) || p.packages.some((x) => x.key === r.key)) continue;
+    if (byName && !projectKey(r.values[byName.listKey]).includes(text)) continue;
     p.packages.push({ key: r.key, list: r.values, open: r.open });
   }
+  if (byName) p.read = (p.read ?? 0) + (answer.empty ? 0 : answer.rows?.length ?? 0);
   p.totalPages = answer.empty ? 0 : answer.totalPages ?? 1;
-  p.done = !!answer.empty || step.page >= p.totalPages || step.page >= cfg.maxPages;
+  const limit = byName ? byName.maxPages : cfg.maxPages;
+  p.done = !!answer.empty || step.page >= p.totalPages || step.page >= limit;
+  if (p.done && step.page < p.totalPages) p.cut = { at: step.page, of: p.totalPages };
   if (p.done) p.result = p.packages.length ? 'found' : 'none';
   return row;
 }

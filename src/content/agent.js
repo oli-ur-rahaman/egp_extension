@@ -104,10 +104,16 @@ if (!state.__egpAgent) {
       if (source.answer === 'treeJson') return JSON.parse(text);
       // D89: a list read off one of the portal's pages, such as the APP search's financial years.
       if (source.answer === 'selectOptions') {
-        const select = /** @type {HTMLSelectElement | null} */ (readHtml(text).querySelector(source.select));
-        return [...(select?.options ?? [])]
-          .map((o) => ({ value: (o.getAttribute('value') ?? '').trim(), text: (o.textContent ?? '').replace(/\s+/g, ' ').trim() }))
-          .filter((o) => o.value && o.value !== '0');
+        const doc = readHtml(text);
+        const optionsOf = (/** @type {string} */ selector) => {
+          const select = /** @type {HTMLSelectElement | null} */ (doc.querySelector(selector));
+          return [...(select?.options ?? [])]
+            .map((o) => ({ value: (o.getAttribute('value') ?? '').trim(), text: (o.textContent ?? '').replace(/\s+/g, ' ').trim() }))
+            .filter((o) => o.value && o.value !== '0');
+        };
+        // Several lists of one page in one request (D90): by name.
+        if (source.selects) return Object.fromEntries(Object.entries(source.selects).map(([key, selector]) => [key, optionsOf(/** @type {string} */ (selector))]));
+        return optionsOf(source.select);
       }
       return text;
     },

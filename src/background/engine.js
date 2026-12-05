@@ -383,6 +383,10 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         } else {
           applyPlan(row, step, { empty: true }, cfg);
         }
+        // D90: reading a whole year for a project's name takes many pages, so the run screen says where it is.
+        run.lookup.planNow = row.search?.projectText && !row.plan.done
+          ? { text: `Financial year ${row.search.label}: page ${count(row.plan.page)} of ${count(row.plan.totalPages)} read, ${plural(row.plan.packages.length, 'package')} of the project so far` }
+          : null;
         if (row.plan.done) {
           const packages = packageRows(row, cfg);
           await store.addRows(run.id, packages);
@@ -392,8 +396,10 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
           run.lookup.packages = (run.lookup.packages ?? 0) + packages.length;
           const tally = (run.lookup.tally[PLAN] ??= {});
           tally[row.plan.result] = (tally[row.plan.result] ?? 0) + 1;
-          const named = row.search?.project ? `Financial year ${row.search.label}` : row.search ? `The APP search (${row.search.label})` : `APP ${row.key}`;
-          const nothing = row.plan.why ? `skipped, ${row.plan.why}` : row.search?.project ? 'no APP of the project' : 'not found, or no packages';
+          const ofProject = !!(row.search?.project || row.search?.projectText);
+          if (row.plan.cut) note(run, 'warn', `Financial year ${row.search?.label ?? row.key}: only the first ${count(row.plan.cut.at)} of ${count(row.plan.cut.of)} pages were read, the limit for one year. Packages on later pages are missing.`);
+          const named = ofProject ? `Financial year ${row.search.label}` : row.search ? `The APP search (${row.search.label})` : `APP ${row.key}`;
+          const nothing = row.plan.why ? `skipped, ${row.plan.why}` : ofProject ? 'no APP of the project' : 'not found, or no packages';
           note(run, row.plan.why ? 'warn' : 'info', packages.length ? `${named}: ${count(packages.length)} ${packages.length === 1 ? 'package' : 'packages'}.` : `${named}: ${nothing}.`);
           run.stats.rows = run.lookup.packages;
         } else {
@@ -672,7 +678,7 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         const app = plan.lookup.cfg.mode === 'app';
         // M15-T16: an APP page search stands in for the APP IDs, one input row per search (one per office when several).
         const inputs = plan.lookup.searches ?? plan.lookup.ids.map((id) => ({ key: id }));
-        await store.addRows(run.id, inputs.map((x) => (app ? { key: x.key, kind: 'appId', pending: 1, plan: { packages: [] }, ...(x.fields ? { search: { fields: x.fields, label: x.label, ...(x.project ? { project: x.project } : {}) } } : {}) } : { key: x.key, pending: 1, lk: {} })));
+        await store.addRows(run.id, inputs.map((x) => (app ? { key: x.key, kind: 'appId', pending: 1, plan: { packages: [] }, ...(x.fields ? { search: { fields: x.fields, label: x.label, ...(x.project ? { project: x.project } : {}), ...(x.projectText ? { projectText: x.projectText } : {}) } } : {}) } : { key: x.key, pending: 1, lk: {} })));
         run.stats.rows = app ? 0 : plan.lookup.ids.length;
         const first = plan.lookup.cfg.stages.find((x) => x.id === plan.lookup.cfg.order[0]);
         const many = plan.lookup.from?.project ? (plan.lookup.ids.length === 1 ? 'financial year' : 'financial years') : plan.lookup.searches ? (plan.lookup.ids.length === 1 ? 'APP search' : 'APP searches') : plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural;

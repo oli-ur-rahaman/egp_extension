@@ -66,6 +66,10 @@ function scriptedPortal({ loggedIn = true } = {}) {
     if (flowId === 'app_info') {
       // M15-T16: a Project search on the APP page lists APP 901's packages too.
       if (fields[APP] === '902') return [{ key: rhd.id, values: { app_id: '902', organization: 'Roads and Highways Department', procuring_entity: 'RHD Office B', procurement_nature: 'Works', procurement_method: rhd.method, package_no: rhd.no, package_description: rhd.title }, open: { pkgId: rhd.id } }];
+      // D90: PWD's whole 2026-2027 with no project: two packages under the project no list has, four under others.
+      if (!fields[APP] && !fields.project && fields.financialYear === '2026-2027') {
+        return packages.map((p, i) => ({ key: p.id, values: { app_id: '901', organization: 'Public Works Department (PWD)', procuring_entity: 'Office A', procurement_nature: 'Works', procurement_method: p.method, package_no: p.no, package_description: p.title, project_name: i === 1 || i === 4 ? 'Upgrading Upazila Health Complexes to 151-Bed by PWD' : 'Another Project of 15 Beds' }, open: { pkgId: p.id } }));
+      }
       if (fields[APP] !== '901' && fields.project !== 'P1') return [];
       return packages.map((p) => ({ key: p.id, values: { app_id: '901', organization: 'Public Works Department (PWD)', procuring_entity: 'Office A', procurement_nature: 'Works', procurement_method: p.method, package_no: p.no, package_description: p.title }, open: { pkgId: p.id } }));
     }
@@ -353,6 +357,29 @@ describe('Lookup by Project (D89)', () => {
     expect(all.filter((r) => r.kind === 'package').every((r) => r.appId === '901' && r.from === '2024-2025')).toBe(true);
     // A year with no APP has no row in the file; the About sheet lists every year.
     expect(lookupRows(done, all)).toHaveLength(6);
+  });
+
+  it('by the name typed (D90): every page of the year is read, past the usual page limit, and packages kept by Project Name', async () => {
+    const transport = scriptedPortal();
+    const store = memoryStore();
+    const engine = createEngine({ store, transport, pacing, sleep: async () => {}, random: () => 0 });
+    const f = profile.lookup.projectMode.fields;
+    const searches = [{ key: '2026-2027', label: '2026-2027', projectText: '151-bed', fields: { [f.department]: '21', [f.year]: '2026-2027' } }];
+    const cfg = { ...config(true), maxPages: 2 };
+    // Two rows a page: three pages, over the usual limit of two.
+    const run = await engine.start({ tabId: 1, flowId: null, fields: {}, shown: [], loggedIn: true, size: 2, lookup: { cfg, ids: ['2026-2027'], searches, from: { text: 'Project Name containing "151-bed" (PWD), 2026-2027', project: true, byName: true } } });
+    const done = await settled(store, run.id);
+    expect(done.status).toBe('finished');
+    const pages = transport.calls.filter((c) => c.flowId === 'app_info' && c.kind === 'list');
+    expect(pages.map((c) => c.page)).toEqual([1, 2, 3]);
+    expect(pages.every((c) => !c.fields[f.project] && c.fields[f.year] === '2026-2027' && c.fields[f.department] === '21')).toBe(true);
+    // No project list is asked: the name is matched on the rows. "15 Beds" is not "151-Bed".
+    expect(transport.calls.some((c) => c.kind === 'lookup' && c.source === profile.lookup.projectMode.projectsSource)).toBe(false);
+    const all = await store.allRows(run.id);
+    expect(all.filter((r) => r.kind === 'package').map((r) => r.lk.app.records[0].list.package_no)).toEqual(['P/2', 'P/5']);
+    expect(all.find((r) => r.kind === 'appId').plan).toMatchObject({ read: 6, result: 'found' });
+    expect(done.log.map((e) => e.text)).toContain('Financial year 2026-2027: 2 packages.');
+    expect(done.lookup).toMatchObject({ packages: 2, done: 2 });
   });
 });
 

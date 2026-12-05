@@ -49,17 +49,18 @@
         "projectMode": {
           "type": "object",
           "description": "D89: Lookup by Project",
-          "required": ["input", "departmentSource", "yearsSource", "projectsSource", "yearParam", "fields"],
+          "required": ["input", "departmentSource", "listsSource", "projectsSource", "yearParam", "fields"],
           "additionalProperties": false,
           "properties": {
             "$comment": { "type": "string" },
             "input": { "type": "object", "required": ["name", "plural"], "additionalProperties": false, "properties": { "name": { "type": "string" }, "plural": { "type": "string" } } },
             "departmentSource": { "type": "string" },
-            "yearsSource": { "type": "string" },
+            "listsSource": { "type": "string" },
             "projectsSource": { "type": "string" },
             "yearParam": { "type": "string" },
             "projectParams": { "type": "object", "additionalProperties": { "type": "string" } },
-            "fields": { "type": "object", "required": ["department", "year", "project"], "additionalProperties": false, "properties": { "department": { "type": "string" }, "year": { "type": "string" }, "project": { "type": "string" } } }
+            "fields": { "type": "object", "required": ["department", "year", "project"], "additionalProperties": false, "properties": { "department": { "type": "string" }, "year": { "type": "string" }, "project": { "type": "string" } } },
+            "byName": { "type": "object", "required": ["listKey", "maxPages"], "additionalProperties": false, "properties": { "listKey": { "type": "string" }, "maxPages": { "type": "integer", "minimum": 1 }, "narrow": { "type": "object", "required": ["budget", "nature"], "additionalProperties": false, "properties": { "budget": { "type": "string" }, "nature": { "type": "string" } } }, "note": { "type": "string" } } }
           }
         },
         "appMode": {
@@ -255,6 +256,7 @@
         "nodeAttributes": { "$ref": "#/$defs/strings" },
         "answer": { "enum": ["optionsHtml", "treeHtml", "treeJson", "namesText", "selectOptions"] },
         "select": { "type": "string" },
+        "selects": { "type": "object", "additionalProperties": { "type": "string" } },
         "valueMap": { "type": "object", "additionalProperties": { "type": "string" } },
         "note": { "type": "string" }
       }
