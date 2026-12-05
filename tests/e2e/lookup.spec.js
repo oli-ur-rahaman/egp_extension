@@ -258,14 +258,14 @@ test('Project by the name typed (D90): a project in no e-GP list is found by the
     // The owner's idea: Budget Type and Procurement Nature narrow each year's search to a few pages.
     await t.panel.locator('#lookup-budget').selectOption({ label: 'Development' });
     await t.panel.locator('#lookup-nature').selectOption('Works');
-    await expect(t.panel.locator('#lookup-narrow-hint')).toHaveText('Narrowed by both: a few pages a year, seconds each.');
+    await expect(t.panel.locator('#lookup-narrow-hint')).toContainText('Narrowed by both');
     // The owner's idea: the Project Names those packages show, read here, to pick from.
     await t.panel.locator('#lookup-scan').click();
     await expect(t.panel.locator('#lookup-found')).toBeVisible({ timeout: 30000 });
     await t.panel.locator('#lookup-found').click();
     await t.panel.getByRole('option', { name: `${PROJECT_WORLD.unlisted} (3 packages, 2024-2025)`, exact: true }).click();
     await expect(t.panel.locator('#lookup-project-name')).toHaveValue(PROJECT_WORLD.unlisted);
-    const narrow = profile.lookup.projectMode.byName.narrow;
+    const narrow = profile.lookup.projectMode.narrow;
     const read = t.portal.state.requests.filter((r) => r.path === profile.flows.app_info.list.request.url);
     expect(read.map((r) => r.fields[profile.lookup.projectMode.fields.year])).toEqual(['2024-2025', '2025-2026', '2026-2027', '2027-2028']);
     expect(read.every((r) => r.fields[narrow.budget] === '1' && r.fields[narrow.nature] === 'Works')).toBe(true);
@@ -291,7 +291,7 @@ test('Project by the name typed (D90): a project in no e-GP list is found by the
     const file = await downloaded(t);
     expect(file.data.map((r) => r['APP: Package No'])).toEqual(['AP/2026/001', 'AP/2026/002', 'AP/2026/003']);
     const about = file.about.map((r) => r.join(' | ')).join('\n');
-    expect(about).toContain(`Project | Project Name containing "151-bed" (${org}; Development, Works only), 2024-2025 to 2027-2028`);
+    expect(about).toContain(`Project | Project Name containing "151-bed" (${org}; Works, Development only), 2024-2025 to 2027-2028`);
     expect(about).toContain('Financial years | 2024-2025: 3 packages of 7 read; 2025-2026: none of 4 packages read');
     expect(about).toContain('kept when its Project Name contains that text');
 

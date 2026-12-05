@@ -123,7 +123,8 @@
       "yearParam": "startDate",
       "projectParams": { "param1": "" },
       "fields": { "department": "departmentId", "year": "financialYear", "project": "project" },
-      "byName": { "listKey": "project_name", "maxPages": 400, "narrow": { "budget": "budgetType", "nature": "procNature" }, "note": "The owner (2026-12-06): with Budget Type and Procurement Nature set as well, PWD's year shrinks to 20-40 pages of 10, so 2-4 pages of 100. D90 (owner, 2026-12-06): a project missing from e-GP's own project lists (the 151-Bed Upazila Health Complexes project, insight 117) is found by the name typed: every package of the organisation in each year is read, and kept when its list row's Project Name contains the text. The list shows a package's Project Name (148 of 268 captured rows). PWD + 2024-2025 = 1,841 pages at 10 rows, so about 185 pages of 100 a year; 400 pages is the limit per year." }
+      "narrow": { "nature": "procNature", "budget": "budgetType", "note": "The owner's order (2026-12-06): Organisation, First financial year, Procurement Nature, Budget Type, then Project. Both optional; they narrow every year's APP search, whichever way the project is chosen." },
+      "byName": { "listKey": "project_name", "maxPages": 400, "note": "The owner (2026-12-06): with Budget Type and Procurement Nature set as well, PWD's year shrinks to 20-40 pages of 10, so 2-4 pages of 100. D90 (owner, 2026-12-06): a project missing from e-GP's own project lists (the 151-Bed Upazila Health Complexes project, insight 117) is found by the name typed: every package of the organisation in each year is read, and kept when its list row's Project Name contains the text. The list shows a package's Project Name (148 of 268 captured rows). PWD + 2024-2025 = 1,841 pages at 10 rows, so about 185 pages of 100 a year; 400 pages is the limit per year." }
     },
     "stages": [
       {

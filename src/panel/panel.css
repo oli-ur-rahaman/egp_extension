@@ -372,3 +372,4 @@ label.node input { margin-top: 2px; flex: none; }
 /* D90: Budget Type and Procurement Nature under a project typed by name. */
 .narrow { margin-top: 8px; }
 .narrow select { width: 100%; }
+.sub-label { display: block; margin: 10px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }

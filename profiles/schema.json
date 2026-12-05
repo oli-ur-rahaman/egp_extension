@@ -60,7 +60,8 @@
             "yearParam": { "type": "string" },
             "projectParams": { "type": "object", "additionalProperties": { "type": "string" } },
             "fields": { "type": "object", "required": ["department", "year", "project"], "additionalProperties": false, "properties": { "department": { "type": "string" }, "year": { "type": "string" }, "project": { "type": "string" } } },
-            "byName": { "type": "object", "required": ["listKey", "maxPages"], "additionalProperties": false, "properties": { "listKey": { "type": "string" }, "maxPages": { "type": "integer", "minimum": 1 }, "narrow": { "type": "object", "required": ["budget", "nature"], "additionalProperties": false, "properties": { "budget": { "type": "string" }, "nature": { "type": "string" } } }, "note": { "type": "string" } } }
+            "narrow": { "type": "object", "required": ["nature", "budget"], "additionalProperties": false, "properties": { "nature": { "type": "string" }, "budget": { "type": "string" }, "note": { "type": "string" } } },
+            "byName": { "type": "object", "required": ["listKey", "maxPages"], "additionalProperties": false, "properties": { "listKey": { "type": "string" }, "maxPages": { "type": "integer", "minimum": 1 }, "note": { "type": "string" } } }
           }
         },
         "appMode": {
