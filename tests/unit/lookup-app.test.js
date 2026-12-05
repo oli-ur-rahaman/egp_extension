@@ -166,20 +166,22 @@ describe('the profile\'s APP mode', () => {
 describe('the eTender search for a package (insight 112)', () => {
   const cfg = config(true);
   const row = (method, detail = { procurement_type: 'NCT', budget_type: 'Development', expected_advertisement: '01-Oct-2026' }) => ({ appId: '901', kind: 'package', lk: { app: { records: [{ list: { organization: 'Public Works Department (PWD)', procuring_entity: 'office a', procurement_nature: 'Works', procurement_method: method }, detail }] } } });
-  it('every exact fact is a filter: organisation, office, nature, method, type, budget, and the planned day', () => {
-    expect(tenderSearch(row('OSTETM'), cfg, 0)).toEqual({ blank: 'tender', departmentId: '21', office: '933', procNature: '2', procMethod: '15', procType: 'NCT', budgetType: 'Development', pubDtFrm: '01/10/2026', pubDtTo: '01/10/2026' });
+  it('every exact fact is a filter: organisation, office, nature, method, type, budget, and the planned day to today (D88)', () => {
+    expect(tenderSearch(row('OSTETM'), cfg, 0)).toEqual({ blank: 'tender', departmentId: '21', office: '933', procNature: '2', procMethod: '15', procType: 'NCT', budgetType: 'Development', pubDtFrm: '01/10/2026', pubDtTo: '05/12/2026' });
+    expect(m.attempts).toEqual([expect.objectContaining({ days: [0, null] })]);
   });
-  it('D87: four windows after the planned day, none before it, none without dates; the method is in every one', () => {
-    const windows = [0, 1, 2, 3].map((i) => tenderSearch(row('OTM'), cfg, i));
+  it('D87\'s four windows are kept and still work when switched back in (D88)', () => {
+    const windowsCfg = config(true);
+    windowsCfg.appMode.attempts = m.attemptsStored.windowsD87;
+    const windows = [0, 1, 2, 3].map((i) => tenderSearch(row('OTM'), windowsCfg, i));
     expect(windows.map((f) => [f.pubDtFrm, f.pubDtTo])).toEqual([['01/10/2026', '01/10/2026'], ['02/10/2026', '08/10/2026'], ['09/10/2026', '31/10/2026'], ['01/11/2026', '30/11/2026']]);
     expect(windows.every((f) => f.procMethod === METHOD.OTM)).toBe(true);
-    expect(m.attempts).toHaveLength(4);
   });
-  it('a window not reached yet is not searched', () => {
-    expect(tenderSearch(row('OTM', { expected_advertisement: '30-Nov-2026' }), cfg, 2)).toBeNull();
+  it('a package planned after today is not searched yet', () => {
+    expect(tenderSearch(row('OTM', { expected_advertisement: '10-Dec-2026' }), cfg, 0)).toBeNull();
   });
   it('no planned date: the financial year\'s start stands in; neither: nothing is searched', () => {
-    expect(tenderSearch(row('OTM', { financial_year: '2025-2026' }), cfg, 0)).toMatchObject({ pubDtFrm: '01/07/2025', pubDtTo: '01/07/2025' });
+    expect(tenderSearch(row('OTM', { financial_year: '2025-2026' }), cfg, 0)).toMatchObject({ pubDtFrm: '01/07/2025', pubDtTo: '05/12/2026' });
     expect(tenderSearch(row('OTM', {}), cfg, 0)).toBeNull();
   });
   it('Framework Agreement is wired but off while E1 stands', () => {
@@ -243,9 +245,9 @@ describe('an APP traced to its tenders (M15-T11, T12, T14)', () => {
     expect(run.log.at(-1).text).toMatch(/^Finished: 6 of 6 packages traced, from 2 APP IDs/);
   });
 
-  it('the decoy from another APP, published on the planned day, is opened and refused: its notice names another APP', async () => {
+  it('the decoy from another APP, published on the planned day, is never opened: the same-title tender comes first', async () => {
     const { pk, all } = await lookupApps(['901']);
-    expect(pk['P/1'].lk.tender.tried).toEqual(['2009', '2001']);
+    expect(pk['P/1'].lk.tender.tried).toEqual(['2001']);
     expect(all.filter((r) => r.kind === 'package').map((r) => r.lk.tender.records?.[0]?.key)).not.toContain('2009');
   });
 
@@ -261,8 +263,9 @@ describe('an APP traced to its tenders (M15-T11, T12, T14)', () => {
     const searches = transport.calls.filter((c) => c.kind === 'list' && c.flowId === 'tender_info');
     expect(searches.filter((c) => c.fields.procMethod === METHOD.OTM && c.fields.pubDtFrm === '01/10/2026')).toHaveLength(1);
     expect(searches.every((c) => c.fields.departmentId === '21' && c.fields.procMethod && c.fields.pubDtFrm && c.fields.pubDtTo)).toBe(true);
-    // P/4 has no tender: all four windows, then none.
-    expect(pk['P/4'].lk.tender).toMatchObject({ result: 'none', attempt: 3 });
+    // P/4 has no tender: one search, its candidates' notices say they're other packages', then none.
+    expect(pk['P/4'].lk.tender).toMatchObject({ result: 'none' });
+    expect(pk['P/4'].lk.tender.attempt ?? 0).toBe(0);
   });
 
   it('reading stops once a same-title tender is on the page; read on only if its notice says it is another package\'s', async () => {
@@ -270,9 +273,9 @@ describe('an APP traced to its tenders (M15-T11, T12, T14)', () => {
     const many = { ...portal, list: async (run, page, size, fields, flowId) => portal.list(run, page, flowId === 'tender_info' ? 1 : size, fields, flowId) };
     const { pk, transport } = await lookupApps(['901'], { transport: many });
     expect(pk['P/1'].lk.tender.records[0].key).toBe('2001');
-    // 2001 is the only OSTETM tender in days 1-7: one page; the decoy's window had its own one page.
+    // Page 1 holds 2001, the same title: its notice proves it, and page 2 (the decoy) is never read.
     const p1 = transport.calls.filter((c) => c.kind === 'list' && c.flowId === 'tender_info' && c.fields.procMethod === METHOD.OSTETM);
-    expect(p1.map((c) => c.page)).toEqual([1, 1]);
+    expect(p1.map((c) => c.page)).toEqual([1]);
   });
 
   it('another organisation (D87): its department and office lists are asked once, and its tender is found', async () => {

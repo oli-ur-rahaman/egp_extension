@@ -67,7 +67,8 @@ function packageName(row, cfg) {
 /** What a package's step is doing, in the owner's words (insight 113). */
 function stepText(step, cfg) {
   const windows = cfg.appMode?.attempts.length ?? 1;
-  const at = `search ${(step.attempt ?? 0) + 1} of ${windows} (${windowText(cfg.appMode?.attempts[step.attempt ?? 0])})`;
+  const range = windowText(cfg.appMode?.attempts[step.attempt ?? 0]);
+  const at = windows === 1 ? `search (${range})` : `search ${(step.attempt ?? 0) + 1} of ${windows} (${range})`;
   if (step.kind === 'source') return step.memo[0] === 'tree' ? "reading e-GP's department list" : "reading e-GP's office list";
   if (step.kind === 'list') return `eTender ${at}, page ${step.page}`;
   if (step.kind === 'detail') return `opening notice ${step.key}, ${at}`;

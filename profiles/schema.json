@@ -100,12 +100,13 @@
                 "required": ["days"],
                 "additionalProperties": false,
                 "properties": {
-                  "days": { "type": ["array", "null"], "items": { "type": "integer" }, "minItems": 2, "maxItems": 2 },
+                  "days": { "type": ["array", "null"], "items": { "type": ["integer", "null"] }, "minItems": 2, "maxItems": 2 },
                   "drop": { "$ref": "#/$defs/strings" }, "titleOnly": { "type": "boolean" },
                   "note": { "type": "string" }
                 }
               }
             },
+            "attemptsStored": { "type": "object", "properties": { "$comment": { "type": "string" } }, "additionalProperties": { "type": "array" } },
             "rank": {
               "type": "object",
               "required": ["title", "packageTitle", "published"],

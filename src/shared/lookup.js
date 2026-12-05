@@ -521,7 +521,8 @@ export function tenderSearch(row, cfg, attemptIndex, memo = {}) {
     const planned = plannedDay(rec, m);
     if (Number.isNaN(planned)) return null;
     const from = planned + attempt.days[0] * DAY;
-    const to = Math.min(m.today, planned + attempt.days[1] * DAY);
+    // D88: an open end (null) is today.
+    const to = attempt.days[1] === null ? m.today : Math.min(m.today, planned + attempt.days[1] * DAY);
     if (to < from) return null;
     fields[m.dates.from] = dayText(from, m.dates.format);
     fields[m.dates.to] = dayText(to, m.dates.format);
@@ -550,6 +551,7 @@ const mayBe = (known, row, rec, m) => !known || (known.app === digits(row.appId)
 export function windowText(attempt) {
   if (!attempt?.days) return 'any date';
   const [a, b] = attempt.days;
+  if (b === null) return a === 0 ? 'planned day to today' : `day ${a} after the planned day to today`;
   return a === 0 && b === 0 ? 'the planned day' : `days ${a}–${b} after the planned day`;
 }
 
