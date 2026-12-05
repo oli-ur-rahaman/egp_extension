@@ -70,6 +70,8 @@ For each flow and filter value, it shows the pages logged out and logged in, and
 
 | 29 | 2026-12-05 06:09–06:14 | home | logged in (owner) | The other three logged-in reports, one each, opened by the owner on the same tab; Claude read each by snapshot: DLI1 Report, PROMIS Report (owner's office and year), Procurement Statistics | 3 pages, a PROMIS report and a statistics view | **FINISHED** | None links a package to a tender: DLI1 is the eTender page with `h=f`; PROMIS and Procurement Statistics are totals (insights 108–111). Recorder stopped after |
 
+| 30 | 2026-12-05 05:31 | home | logged out | **Owner's own run** of Lookup by Tender ID (v0.14.1), everyday Chrome: 9 Tender IDs, 3 live and 6 Contract Awarded, all four stages. Read afterwards from a copy of the extension's saved run | 44 | **FINISHED** | Owner: "works fine". Tender and APP 9 of 9; Contract 6 found, 3 not checked (Live); Experience 3 found, 3 none, 3 not checked; 2.7 min, no false slow-down, 0 failed |
+
 **Deviation from the study plan:** the plan said at most 900 requests in a run. Each run holds to that, but runs 1–4 together came to 1,029, because of the tool fault.
 
 **Total, runs 1–10:** about 2,740 requests. **Runs 23–26 (M15 study):** 144 requests.
