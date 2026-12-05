@@ -2,7 +2,7 @@
 // M15 Lookup by ID (D57, D85; L2 APP IDs, D86): paste IDs, tick stages, open a stage to its groups and a group to its fields, see the time, start.
 // D85: Tender is always run; every stage's search row is always kept; ticking a stage takes all its fields, to untick from.
 
-import { estimateLookup, estimateLookupApp, lookupConfig, parseIds, stageGroups } from '../shared/lookup.js';
+import { estimateLookup, estimateLookupApp, lookupConfig, parseIds, projectKey, stageGroups } from '../shared/lookup.js';
 import { h, icon } from './icons.js';
 import { combo } from './combo.js';
 import { banner } from './view.js';
@@ -48,8 +48,14 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   const pick = { dept: remembered?.project?.dept ?? null, year: remembered?.project?.year ?? '', value: remembered?.project?.value ?? '', name: remembered?.project?.name ?? '' };
   /** @type {{ value: string, text: string }[] | null} */
   let years = null;
-  /** @type {{ value: string, text: string }[] | null} */
+  /**
+   * D89: every project in the lists of the years searched, by name: its number in each year it's listed. A project whose
+   * APPs start in a later year isn't in the first year's list, so all the years' lists are joined.
+   * @type {{ value: string, text: string, numbers: Record<string, string> }[] | null}
+   */
   let projects = null;
+  /** Which years' lists are read so far, for the progress line. */
+  let projectsRead = 0;
   /** Every year from the first chosen to the latest the portal offers, oldest first. */
   const yearsFrom = () => (years && pick.year ? years.map((y) => y.value).filter((y) => startOf(y) >= startOf(pick.year)).sort((a, b) => startOf(a) - startOf(b)) : []);
   const kept = () => ({ ticked: [...ticked], chosen: [...chosen], project: { ...pick } });
@@ -98,7 +104,8 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   }
   function drawProjects() {
     if (!pick.year) return projectBox.replaceChildren(h('p', { class: 'hint' }, 'Choose the first financial year first.'));
-    if (!projects) return projectBox.replaceChildren(h('p', { class: 'hint' }, `Reading the projects of ${pick.year} from e-GP…`));
+    const span = yearsFrom();
+    if (!projects) return projectBox.replaceChildren(h('p', { class: 'hint', id: 'lookup-project-progress' }, span.length ? `Reading the project lists from e-GP: ${projectsRead} of ${span.length} years…` : 'Reading the financial years from e-GP…'));
     const list = projects;
     const box = combo({ id: 'lookup-project', value: pick.value, options: [{ value: '', text: '' }, ...list], onChange: (value) => {
       pick.value = value;
@@ -107,17 +114,34 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
       refresh();
     } });
     box.querySelector('input').placeholder = 'Type part of the project name';
-    projectBox.replaceChildren(box, h('p', { class: 'hint' }, `${n(list.length)} projects in e-GP's list for ${pick.year}, of every organisation. Type to narrow.`));
+    projectBox.replaceChildren(box, h('p', { class: 'hint' }, `${n(list.length)} projects in e-GP's lists for ${span[0]}${span.length > 1 ? ` to ${span.at(-1)}` : ''}, of every organisation. Type to narrow.`));
   }
+  /** Each year's list in turn, one request a year, joined by the project's name; the latest year's spelling is shown. */
   async function loadProjects() {
     const year = pick.year;
-    if (!year) return;
+    const span = yearsFrom();
+    if (!year || !span.length) return;
+    projectsRead = 0;
+    /** @type {Map<string, { value: string, text: string, numbers: Record<string, string> }>} */
+    const byName = new Map();
     try {
-      const list = await project.projects(year);
-      if (pick.year !== year) return;
-      projects = list;
-      // A project remembered from before stays only if this year's list still has it.
-      if (pick.value && !list.some((o) => o.value === pick.value)) {
+      for (const y of span) {
+        const list = await project.projects(y);
+        if (pick.year !== year) return;
+        for (const o of list) {
+          const key = projectKey(o.text);
+          if (!key) continue;
+          const entry = byName.get(key) ?? { value: key, text: o.text, numbers: {} };
+          entry.text = o.text;
+          entry.numbers[y] = o.value;
+          byName.set(key, entry);
+        }
+        projectsRead += 1;
+        drawProjects();
+      }
+      projects = [...byName.values()].sort((a, b) => a.text.localeCompare(b.text));
+      // A project remembered from before stays only if these years' lists still have it.
+      if (pick.value && !byName.has(pick.value)) {
         pick.value = '';
         pick.name = '';
       }
@@ -145,9 +169,10 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
     project.years().then((list) => {
       years = list;
       drawYears();
+      drawProjects();
       refresh();
+      loadProjects();
     }, (err) => yearsBox.replaceChildren(h('p', { class: 'hint warn' }, `Couldn't read the financial years: ${err.message}`)));
-    loadProjects();
   }
   /** Redraws of each stage's ticks and counts. */
   const shows = [];
@@ -294,7 +319,9 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
       // D89: one APP search per year, by organisation, year and project; the first year's project number is known.
       const f = pm.fields;
       const list = parsed.ids;
-      const searches = list.map((y) => ({ key: y, label: y, project: pick.name, fields: { [f.department]: pick.dept.id, [f.year]: y, ...(y === pick.year ? { [f.project]: pick.value } : {}) } }));
+      // Each year's number is known from its list; a year whose list hasn't the project is looked at again by the run, and skipped.
+      const numbers = projects?.find((o) => o.value === pick.value)?.numbers ?? {};
+      const searches = list.map((y) => ({ key: y, label: y, project: pick.name, fields: { [f.department]: pick.dept.id, [f.year]: y, ...(numbers[y] ? { [f.project]: numbers[y] } : {}) } }));
       const text = `${pick.name} (${pick.dept.name}), ${list[0]}${list.length > 1 ? ` to ${list.at(-1)}` : ''}`;
       onStart({ mode, sheetMode, project: { ...pick }, from: { searches, text, rows: 0, project: true }, ids: list, repeats: 0, bad: [], ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });
       return;

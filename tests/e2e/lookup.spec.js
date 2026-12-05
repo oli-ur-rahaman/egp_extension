@@ -197,8 +197,13 @@ test('Project > APP > Tender: organisation, first year and project; every year t
     // The years come from the APP search page: from 2024-2025 to the latest it offers.
     await t.panel.locator('#lookup-year').selectOption('2024-2025');
     await expect(t.panel.locator('#lookup-count')).toHaveText('4 financial years searched: 2024-2025 to 2027-2028.');
-    // That year's projects, of every organisation: typing narrows; the decoy whose name only begins the same is left.
+    // Every year's projects joined, of every organisation: one only listed from a later year is there too.
+    await expect(t.panel.locator('#lookup-project-box')).toContainText("4 projects in e-GP's lists for 2024-2025 to 2027-2028");
     await t.panel.locator('#lookup-project').click();
+    await t.panel.locator('#lookup-project').fill('late');
+    await expect(t.panel.getByRole('option', { name: PROJECT_WORLD.late.name, exact: true })).toBeVisible();
+    // Typing narrows; the decoy whose name only begins the same is left.
+    await t.panel.locator('#lookup-project').fill('');
     await t.panel.locator('#lookup-project').fill('alpha');
     await t.panel.getByRole('option', { name: PROJECT_WORLD.name, exact: true }).click();
     await expect(t.panel.locator('#lookup-project')).toHaveValue(PROJECT_WORLD.name);

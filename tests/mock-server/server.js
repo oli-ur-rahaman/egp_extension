@@ -89,6 +89,8 @@ export const PROJECT_WORLD = {
   numbers: { '2024-2025': '5101', '2025-2026': '5102', '2026-2027': '5103' },
   appYear: '2024-2025',
   decoy: { name: 'Mock Project Alphabet', number: '5199' },
+  // A project whose APPs start in a later year: only that year's list and after hold it (the owner's 151-Bed project).
+  late: { name: 'Mock Project Late Start', from: '2026-2027', number: '5400' },
 };
 
 const swap = (html, pairs) => pairs.reduce((out, [from, to]) => (from ? out.split(from).join(to) : out), html);
@@ -330,7 +332,8 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
       // D89: a year's project list, of every organisation; the project's number differs by year.
       const year = (form.get(profile.lookup.projectMode.yearParam) ?? '').trim();
       const number = PROJECT_WORLD.numbers[year];
-      const options = [[' ', '-- Select Project --'], ...(number ? [[number, PROJECT_WORLD.name]] : []), [PROJECT_WORLD.decoy.number, PROJECT_WORLD.decoy.name], ['5300', 'Mock Project Gamma']];
+      const late = year >= PROJECT_WORLD.late.from ? [[PROJECT_WORLD.late.number, PROJECT_WORLD.late.name]] : [];
+      const options = [[' ', '-- Select Project --'], ...(number ? [[number, PROJECT_WORLD.name]] : []), [PROJECT_WORLD.decoy.number, PROJECT_WORLD.decoy.name], ['5300', 'Mock Project Gamma'], ...late];
       return htmlOf(res, 200, options.map(([v, t]) => `<option value="${v}">${t}</option>`).join(''));
     }
     if (url.pathname === profile.sharedSources.departmentTree.url) {
