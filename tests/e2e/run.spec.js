@@ -495,7 +495,7 @@ test('the run goes on while the user moves about, and the panel comes back to it
   } finally { await t.close(); }
 });
 
-test('Project > APP > Tender (M15-T16, D87): an APP page search, each package traced to its tender in one run and one file', async () => {
+test('APP search > Tender (M15-T16, D87; renamed by D89): an APP page search, each package traced to its tender in one run and one file', async () => {
   const t = await setup({ rows: 6 });
   try {
     // The APP page search answers with one APP's three packages, as a project's search would.
@@ -517,7 +517,7 @@ test('Project > APP > Tender (M15-T16, D87): an APP page search, each package tr
     await t.panel.locator('input[data-stage="contract"]').check();
     await t.panel.locator('#lookup-start').click();
     await expect(state(t)).toHaveText('Finished', { timeout: 60000 });
-    await expect(t.panel.locator('#flow-name')).toHaveText('Project > APP > Tender');
+    await expect(t.panel.locator('#flow-name')).toHaveText('APP search > Tender');
     await expect(t.panel.locator('#run-numbers')).toContainText('3 of 3');
     const file = await downloaded(t);
     const rows = Object.fromEntries(file.data.map((r) => [r['APP: Package No'], r]));

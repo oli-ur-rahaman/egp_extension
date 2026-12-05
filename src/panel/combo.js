@@ -54,7 +54,8 @@ export function combo({ id, value, options, onChange }) {
   /** @param {string} text */
   function draw(text) {
     const words = text.trim().toLowerCase();
-    const matches = words ? options.filter((o) => o.text.toLowerCase().includes(words)) : options;
+    // An option with no text only stands for "nothing chosen yet" (D89): the box shows it, the list does not.
+    const matches = options.filter((o) => o.text && (!words || o.text.toLowerCase().includes(words)));
     shown = matches.slice(0, MAX_SHOWN);
     list.replaceChildren(
       ...shown.map((o) => h('li', { role: 'option', 'aria-selected': o.value === value ? 'true' : 'false', onclick: () => pick(o) }, o.text)),

@@ -4,6 +4,7 @@
 
 import { estimateLookup, estimateLookupApp, lookupConfig, parseIds, stageGroups } from '../shared/lookup.js';
 import { h, icon } from './icons.js';
+import { combo } from './combo.js';
 import { banner } from './view.js';
 
 const n = (value) => (value ?? 0).toLocaleString('en-US');
@@ -20,7 +21,8 @@ function fold(label, body) {
 
 /**
  * M15 L2: the sheet in either mode, Tender IDs or APP IDs; switching redraws it. The ticks carry over.
- * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[], mode?: string } | null, from?: any, onStart: (choice: any) => void, onClose: () => void }} input
+ * D89: a third mode, Project: an organisation, a first financial year and a project; `project` reads the portal's lists.
+ * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[], mode?: string, project?: any } | null, from?: any, project?: { years: () => Promise<{ value: string, text: string }[]>, projects: (year: string) => Promise<{ value: string, text: string }[]>, pickOrg: (kept: any) => void }, onStart: (choice: any) => void, onClose: () => void }} input
  */
 export function buildLookupSheet(input) {
   const holder = h('div', { style: 'display:contents' });
@@ -29,13 +31,28 @@ export function buildLookupSheet(input) {
   return holder;
 }
 
-function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, from = null }) {
+/** A financial year's first calendar year: 2024 for 2024-2025. */
+const startOf = (year) => Number(String(year).match(/\d{4}/)?.[0] ?? 0);
+
+function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, from = null, project = null }) {
   const section = profile.lookup;
   const pacing = profile.pageStates.pacing;
-  // M15-T16: from an APP page search (Project > APP > Tender), the packages are that search's; always APP mode.
-  const app = section.appMode && (from || remembered?.mode === 'app') ? section.appMode : null;
+  const pm = section.appMode && project ? section.projectMode ?? null : null;
+  // M15-T16: from an APP page search, the packages are that search's; always APP mode. D89: Project runs in APP mode too.
+  const sheetMode = from ? 'app' : remembered?.mode === 'project' && pm ? 'project' : remembered?.mode === 'app' && section.appMode ? 'app' : 'tender';
+  const projectMode = sheetMode === 'project';
+  const app = sheetMode !== 'tender' ? section.appMode : null;
   const mode = app ? 'app' : 'tender';
-  const words = app ? app.input : section.input;
+  const words = projectMode ? pm.input : app ? app.input : section.input;
+  // D89: the project chosen so far, kept across redraws and runs.
+  const pick = { dept: remembered?.project?.dept ?? null, year: remembered?.project?.year ?? '', value: remembered?.project?.value ?? '', name: remembered?.project?.name ?? '' };
+  /** @type {{ value: string, text: string }[] | null} */
+  let years = null;
+  /** @type {{ value: string, text: string }[] | null} */
+  let projects = null;
+  /** Every year from the first chosen to the latest the portal offers, oldest first. */
+  const yearsFrom = () => (years && pick.year ? years.map((y) => y.value).filter((y) => startOf(y) >= startOf(pick.year)).sort((a, b) => startOf(a) - startOf(b)) : []);
+  const kept = () => ({ ticked: [...ticked], chosen: [...chosen], project: { ...pick } });
   /** APP mode: the APP and Tender stages always run, so they're shown ticked and fixed. */
   const isAlways = (stage) => !!stage.always || (!!app && (stage.id === app.appStage || stage.id === app.tenderStage));
   const known = new Set(section.stages.flatMap((s) => stageGroups(profile, s).flatMap((g) => g.fields.map((f) => f.id))));
@@ -57,23 +74,98 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   let mustAgree = false;
   // M15 L2: which IDs are given. The ticks carry over; the pasted IDs don't, as they're a different kind.
   const modeSwitch = section.appMode && h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': 'What the IDs are', id: 'lookup-mode' },
-    ...[['tender', section.input.plural], ['app', section.appMode.input.plural]].map(([value, label]) => h('button', {
-      type: 'button', role: 'radio', 'data-mode': value, 'aria-checked': String(value === mode), class: value === mode ? 'on' : '',
-      onclick: () => { if (value !== mode) onMode(value, { ticked: [...ticked], chosen: [...chosen] }); },
+    ...[['tender', section.input.plural], ['app', section.appMode.input.plural], ...(pm ? [['project', pm.input.name]] : [])].map(([value, label]) => h('button', {
+      type: 'button', role: 'radio', 'data-mode': value, 'aria-checked': String(value === sheetMode), class: value === sheetMode ? 'on' : '',
+      onclick: () => { if (value !== sheetMode) onMode(value, kept()); },
     }, label)));
+
+  // D89: the project's three choices. The year and project lists come from the portal as they're needed.
+  const yearsBox = h('div', { id: 'lookup-years-box' });
+  const projectBox = h('div', { id: 'lookup-project-box' });
+  function drawYears() {
+    if (!years) return yearsBox.replaceChildren(h('p', { class: 'hint' }, 'Reading the financial years from e-GP…'));
+    yearsBox.replaceChildren(h('select', { id: 'lookup-year', 'aria-label': 'First financial year', onchange: (e) => {
+      pick.year = e.target.value;
+      pick.value = '';
+      pick.name = '';
+      projects = null;
+      drawProjects();
+      loadProjects();
+      refresh();
+    } },
+    h('option', { value: '', selected: !pick.year }, 'Choose the first year'),
+    ...years.map((y) => h('option', { value: y.value, selected: y.value === pick.year }, y.text))));
+  }
+  function drawProjects() {
+    if (!pick.year) return projectBox.replaceChildren(h('p', { class: 'hint' }, 'Choose the first financial year first.'));
+    if (!projects) return projectBox.replaceChildren(h('p', { class: 'hint' }, `Reading the projects of ${pick.year} from e-GP…`));
+    const list = projects;
+    const box = combo({ id: 'lookup-project', value: pick.value, options: [{ value: '', text: '' }, ...list], onChange: (value) => {
+      pick.value = value;
+      pick.name = list.find((o) => o.value === value)?.text ?? '';
+      drawProjects();
+      refresh();
+    } });
+    box.querySelector('input').placeholder = 'Type part of the project name';
+    projectBox.replaceChildren(box, h('p', { class: 'hint' }, `${n(list.length)} projects in e-GP's list for ${pick.year}, of every organisation. Type to narrow.`));
+  }
+  async function loadProjects() {
+    const year = pick.year;
+    if (!year) return;
+    try {
+      const list = await project.projects(year);
+      if (pick.year !== year) return;
+      projects = list;
+      // A project remembered from before stays only if this year's list still has it.
+      if (pick.value && !list.some((o) => o.value === pick.value)) {
+        pick.value = '';
+        pick.name = '';
+      }
+      drawProjects();
+      refresh();
+    } catch (err) {
+      projectBox.replaceChildren(h('p', { class: 'hint warn' }, `Couldn't read the projects: ${err.message}`));
+    }
+  }
+  const projectFields = projectMode && h('div', { id: 'lookup-project-fields' },
+    h('div', { class: 'filter' },
+      h('label', { class: 'filter-label', for: 'lookup-org' }, 'Organisation', h('span', { class: 'req', title: 'Required' }, ' *')),
+      h('button', { id: 'lookup-org', type: 'button', class: 'field-button', 'aria-haspopup': 'dialog', onclick: () => project.pickOrg({ ...kept(), mode: 'project' }) },
+        h('span', { class: pick.dept ? 'tree-value' : 'tree-value empty' }, pick.dept?.name ?? 'Not chosen'), icon('chevronRight'))),
+    h('div', { class: 'filter' },
+      h('label', { class: 'filter-label', for: 'lookup-year' }, 'First financial year', h('span', { class: 'req', title: 'Required' }, ' *')),
+      yearsBox,
+      h('p', { class: 'hint' }, 'Every year from this one to the latest e-GP offers is searched.')),
+    h('div', { class: 'filter' },
+      h('label', { class: 'filter-label', for: 'lookup-project' }, 'Project', h('span', { class: 'req', title: 'Required' }, ' *')),
+      projectBox));
+  if (projectMode) {
+    drawYears();
+    drawProjects();
+    project.years().then((list) => {
+      years = list;
+      drawYears();
+      refresh();
+    }, (err) => yearsBox.replaceChildren(h('p', { class: 'hint warn' }, `Couldn't read the financial years: ${err.message}`)));
+    loadProjects();
+  }
   /** Redraws of each stage's ticks and counts. */
   const shows = [];
 
   function refresh() {
-    parsed = from ? { ids: from.searches.map((x) => x.key), repeats: 0, bad: [] } : parseIds(input.value, words.pattern);
+    parsed = projectMode ? { ids: yearsFrom(), repeats: 0, bad: [] } : from ? { ids: from.searches.map((x) => x.key), repeats: 0, bad: [] } : parseIds(input.value, words.pattern);
     const count = parsed.ids.length;
-    countLine.textContent = from ? `${n(from.rows)} ${from.rows === 1 ? 'package' : 'packages'}, as the portal counts them now.` : count === 0 ? `No ${words.plural} yet.` : `${n(count)} ${count === 1 ? words.name : words.plural}${parsed.repeats ? `; ${n(parsed.repeats)} ${parsed.repeats === 1 ? 'repeat' : 'repeats'} left out` : ''}.`;
+    countLine.textContent = projectMode ? (count ? `${n(count)} financial ${count === 1 ? 'year' : 'years'} searched: ${parsed.ids[0]}${count > 1 ? ` to ${parsed.ids.at(-1)}` : ''}.` : '') : from ? `${n(from.rows)} ${from.rows === 1 ? 'package' : 'packages'}, as the portal counts them now.` : count === 0 ? `No ${words.plural} yet.` : `${n(count)} ${count === 1 ? words.name : words.plural}${parsed.repeats ? `; ${n(parsed.repeats)} ${parsed.repeats === 1 ? 'repeat' : 'repeats'} left out` : ''}.`;
     badLine.hidden = !parsed.bad.length;
     badLine.textContent = parsed.bad.length ? `Not ${words.plural}, left out: ${parsed.bad.slice(0, 8).join(', ')}${parsed.bad.length > 8 ? ` and ${n(parsed.bad.length - 8)} more` : ''}.` : '';
     for (const show of shows) show();
     const cfg = lookupConfig(profile, { ticked: [...ticked], chosen: [...chosen], mode }, {}, { loggedIn });
     const why = [];
-    if (!count) why.push(`Paste at least one ${words.name}.`);
+    if (projectMode) {
+      if (!pick.dept) why.push('Choose the organisation.');
+      if (!pick.year) why.push('Choose the first financial year.');
+      if (!pick.value) why.push('Choose the project.');
+    } else if (!count) why.push(`Paste at least one ${words.name}.`);
 
     reasons.replaceChildren(...why.map((r) => h('li', {}, r)));
     reasons.hidden = !why.length;
@@ -198,17 +290,28 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
       return;
     }
     go.disabled = true;
+    if (projectMode) {
+      // D89: one APP search per year, by organisation, year and project; the first year's project number is known.
+      const f = pm.fields;
+      const list = parsed.ids;
+      const searches = list.map((y) => ({ key: y, label: y, project: pick.name, fields: { [f.department]: pick.dept.id, [f.year]: y, ...(y === pick.year ? { [f.project]: pick.value } : {}) } }));
+      const text = `${pick.name} (${pick.dept.name}), ${list[0]}${list.length > 1 ? ` to ${list.at(-1)}` : ''}`;
+      onStart({ mode, sheetMode, project: { ...pick }, from: { searches, text, rows: 0, project: true }, ids: list, repeats: 0, bad: [], ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });
+      return;
+    }
     onStart({ mode, from, ids: parsed.ids, repeats: parsed.repeats, bad: parsed.bad, ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });
   });
 
   const sheet = h('div', { class: 'sheet', style: 'display:contents', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Lookup by ID' },
     h('header', { class: 'sheet-head' },
-      h('h2', {}, from ? 'Trace to tenders' : 'Lookup by ID'),
+      h('h2', {}, from ? 'Trace to tenders' : projectMode ? 'Lookup by Project' : 'Lookup by ID'),
       h('button', { id: 'lookup-close', type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: onClose }, icon('close'))),
     h('div', { class: 'plan-body' },
       !from && modeSwitch,
       h('p', { class: 'plan-sub' }, from
-        ? `Project > APP > Tender: every package of your APP page search is traced to its tender, contract and experience record. One row per package in the file.`
+        ? `Every package of your APP page search is traced to its tender, contract and experience record. One row per package in the file.`
+        : projectMode
+        ? `Project > APP > Tender: choose an organisation, the first financial year and a project. Every year from that one to the latest e-GP offers is searched for the project's APPs, and each package is traced to its tender, contract and experience record. One row per package in the file.`
         : app
         ? `Give APP IDs: each APP's packages are listed, and each package is traced to its tender, contract and experience record. One row per package in the file.`
         : `Follow ${words.plural} you already have through their APP, notice, contract and experience record. One row per ${words.name} in the file.`),
@@ -216,8 +319,8 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
       // D86: logged out, LTM and RFQ tenders are hidden, so APP mode leaves those packages out rather than search for them.
       !loggedIn && app && banner('warn', `LTM and RFQ tenders aren't listed when logged out, so packages with those methods are left out. The file says so for each, for example "Left out: LTM, needs login". Log in to e-GP in this tab to include them.`, 'LTM and RFQ packages will be left out'),
       !loggedIn && !app && banner('warn', `LTM tenders aren't listed and their notices don't open when logged out, so their Tender and APP stages come back empty. Their contracts and experience records are still found. Log in to e-GP in this tab for the full picture.`, 'Some tenders will be missing'),
-      h('h3', { class: 'plan-h' }, from ? 'Your APP search' : words.plural),
-      from ? h('p', { id: 'lookup-from', class: 'plan-sub' }, from.text) : input,
+      h('h3', { class: 'plan-h' }, from ? 'Your APP search' : projectMode ? 'Organisation, year and project' : words.plural),
+      from ? h('p', { id: 'lookup-from', class: 'plan-sub' }, from.text) : projectMode ? projectFields : input,
       countLine, badLine,
       h('h3', { class: 'plan-h' }, 'Stages'),
       h('p', { class: 'hint' }, app

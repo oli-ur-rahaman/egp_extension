@@ -369,25 +369,45 @@ function appModeConfig(profile, m, { offices = {}, today = Date.now(), loggedIn 
     leftOut: loggedIn ? [] : m.leftOutLoggedOut,
     loggedIn,
     today,
+    // D89: Lookup by Project finds the project's number in each year's list.
+    project: profile.lookup.projectMode
+      ? { source: profile.lookup.projectMode.projectsSource, yearParam: profile.lookup.projectMode.yearParam, params: profile.lookup.projectMode.projectParams ?? {}, fields: profile.lookup.projectMode.fields }
+      : null,
   };
 }
 
-/** The plan pass: the next page of one APP ID's package list, or null when it is read. */
-export function nextPlanStep(row, cfg) {
+/** D89: a project's name as compared across years' lists: case, spacing and punctuation aside. */
+export const projectKey = (v) => norm(v).replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * The plan pass: the next page of one APP ID's package list, or null when it is read.
+ * D89, a project's year: first that year's project list, once, to find the project's number by its name ('source');
+ * when the year's list hasn't the project, 'none'.
+ */
+export function nextPlanStep(row, cfg, memo = {}) {
   const p = row.plan ?? {};
   if (p.done) return null;
   const m = cfg.appMode;
-  // M15-T16: from an APP page search (Project > APP > Tender), its own fields; else the APP ID.
+  // M15-T16: from an APP page search, its own fields; else the APP ID.
   const fields = row.search ? { ...cfg.base[m.appFlow], ...row.search.fields } : { ...cfg.base[m.appFlow], [m.appField]: row.key };
+  const pj = m.project;
+  if (row.search?.project && pj && !row.search.fields[pj.fields.project]) {
+    const year = row.search.fields[pj.fields.year];
+    const known = memo.projects?.[year];
+    if (known === undefined) return { stage: PLAN, kind: 'source', source: pj.source, params: { ...pj.params, [pj.yearParam]: year }, memo: ['project', year], want: projectKey(row.search.project) };
+    if (!known) return { stage: PLAN, kind: 'none', page: 0, why: `the project isn't in e-GP's project list for ${year}` };
+    fields[pj.fields.project] = known;
+  }
   return { stage: PLAN, kind: 'list', flowId: m.appFlow, page: (p.page ?? 0) + 1, fields };
 }
 
-/** One page of an APP's list: its packages, every page of them (insight 98). */
+/** One page of an APP's list: its packages, every page of them (insight 98). A 'none' step settles it as none. */
 export function applyPlan(row, step, answer, cfg) {
   const m = cfg.appMode;
   const p = (row.plan ??= { packages: [] });
   p.packages ??= [];
   p.page = step.page;
+  if (step.why) p.why = step.why;
   for (const r of answer.empty ? [] : answer.rows ?? []) {
     if ((!row.search && digits(r.values[m.appIdKey]) !== digits(row.key)) || p.packages.some((x) => x.key === r.key)) continue;
     p.packages.push({ key: r.key, list: r.values, open: r.open });
@@ -442,6 +462,9 @@ export function applySource(memo, step, answer) {
   if (kind === 'tree') {
     const nodes = Array.isArray(answer) ? answer : [];
     (memo.tree ??= {})[key] = nodes.map((n) => ({ id: digits(n.attr?.id), name: n.attr?.dname ?? n.data ?? '' }));
+  } else if (kind === 'project') {
+    // D89: only the project's number is kept, not the year's whole list (thousands of projects); '' when it isn't there.
+    (memo.projects ??= {})[key] = parseOptions(answer).find((o) => projectKey(o.text) === step.want)?.value ?? '';
   } else {
     (memo.offices ??= {})[key] = Object.fromEntries(parseOptions(answer).map((o) => [nameKey(o.text), o.value]));
   }

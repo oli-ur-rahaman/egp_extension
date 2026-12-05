@@ -275,6 +275,15 @@ function checkLookup(profile) {
       for (const attempt of mode.attempts) for (const field of attempt.drop ?? []) if (!factFields.includes(field)) problems.push(`lookup.appMode: an attempt drops "${field}", which isn't a fact`);
     }
   }
+  // D89: Lookup by Project rides on the APP mode, and searches the APP flow by its own fields.
+  const project = profile.lookup.projectMode;
+  if (project) {
+    if (!mode) problems.push('lookup.projectMode needs lookup.appMode');
+    for (const id of [project.departmentSource, project.yearsSource, project.projectsSource]) if (!profile.sharedSources?.[id]) problems.push(`lookup.projectMode: source "${id}" doesn't exist`);
+    const appFlow = mode && stageIds.includes(mode.appStage) ? flowOf(mode.appStage) : null;
+    const appFields = appFlow ? appFlow.filters.map((/** @type {any} */ f) => f.requestField) : [];
+    if (appFlow) for (const field of Object.values(project.fields)) if (!appFields.includes(field)) problems.push(`lookup.projectMode: "${field}" isn't a request field of the APP search`);
+  }
   return problems;
 }
 

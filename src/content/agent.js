@@ -101,7 +101,15 @@ if (!state.__egpAgent) {
       const text = source.method === 'GET'
         ? await request(profile, `${source.url}?${query}`)
         : await request(profile, source.url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: query });
-      return source.answer === 'treeJson' ? JSON.parse(text) : text;
+      if (source.answer === 'treeJson') return JSON.parse(text);
+      // D89: a list read off one of the portal's pages, such as the APP search's financial years.
+      if (source.answer === 'selectOptions') {
+        const select = /** @type {HTMLSelectElement | null} */ (readHtml(text).querySelector(source.select));
+        return [...(select?.options ?? [])]
+          .map((o) => ({ value: (o.getAttribute('value') ?? '').trim(), text: (o.textContent ?? '').replace(/\s+/g, ' ').trim() }))
+          .filter((o) => o.value && o.value !== '0');
+      }
+      return text;
     },
     [MSG.AGENT_BUILD]: async ({ profile, flow, categoryNames }) => {
       const built = buildRequest(document, flow);

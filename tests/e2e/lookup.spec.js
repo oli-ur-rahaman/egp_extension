@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import * as XLSX from '../../vendor/xlsx.js';
-import { createMockPortal } from '../mock-server/server.js';
+import { createMockPortal, PROJECT_WORLD } from '../mock-server/server.js';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
 const dist = path.join(root, 'dist');
@@ -172,6 +172,65 @@ test('APP IDs, logged out: each package traced to its tender and proved on the n
     await t.panel.locator('#run-new').click();
     await t.panel.locator('#lookup-open').click();
     await expect(t.panel.locator('button[data-mode="app"]')).toHaveAttribute('aria-checked', 'true');
+  } finally {
+    await t.close();
+  }
+});
+
+test('Project > APP > Tender: organisation, first year and project; every year to the latest searched, the project found by name in each (D89)', async () => {
+  const t = await setup();
+  try {
+    await t.panel.locator('#lookup-open').click();
+    await t.panel.locator('button[data-mode="project"]').click();
+    await expect(t.panel.locator('button[data-mode="project"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(t.panel.locator('#lookup-reasons')).toContainText('Choose the organisation.');
+    await expect(t.panel.locator('#lookup-start')).toBeDisabled();
+
+    // The organisation, from e-GP's department tree; the sheet comes back with it chosen.
+    await t.panel.locator('#lookup-org').click();
+    const node = t.panel.locator('.tree .node').first();
+    await expect(node).toBeVisible();
+    const org = (await node.textContent()).trim();
+    await node.click();
+    await expect(t.panel.locator('#lookup-org')).toContainText(org);
+
+    // The years come from the APP search page: from 2024-2025 to the latest it offers.
+    await t.panel.locator('#lookup-year').selectOption('2024-2025');
+    await expect(t.panel.locator('#lookup-count')).toHaveText('4 financial years searched: 2024-2025 to 2027-2028.');
+    // That year's projects, of every organisation: typing narrows; the decoy whose name only begins the same is left.
+    await t.panel.locator('#lookup-project').click();
+    await t.panel.locator('#lookup-project').fill('alpha');
+    await t.panel.getByRole('option', { name: PROJECT_WORLD.name, exact: true }).click();
+    await expect(t.panel.locator('#lookup-project')).toHaveValue(PROJECT_WORLD.name);
+    await t.panel.locator('input[data-stage="contract"]').check();
+    await expect(t.panel.locator('#lookup-start')).toBeEnabled();
+
+    await t.panel.locator('#lookup-start').click();
+    await expect(t.panel.locator('#run-state')).toHaveText('Finished', { timeout: 60000 });
+    await expect(t.panel.locator('#flow-name')).toHaveText('Project > APP > Tender');
+    await expect(t.panel.locator('#run-numbers')).toContainText('3 of 3');
+
+    // One APP search a year, by organisation, year and project only; each later year's number found by name.
+    const f = profile.lookup.projectMode.fields;
+    const appSearches = t.portal.state.requests.filter((r) => r.path === profile.flows.app_info.list.request.url);
+    expect(appSearches.map((r) => [r.fields[f.year], r.fields[f.project]])).toEqual([['2024-2025', '5101'], ['2025-2026', '5102'], ['2026-2027', '5103']]);
+    expect(appSearches.every((r) => r.fields[f.department] && r.fields[f.department] !== '' && r.fields.office.trim() === '')).toBe(true);
+
+    const file = await downloaded(t);
+    expect(file.data.map((r) => r['APP: Package No'])).toEqual(['AP/2026/001', 'AP/2026/002', 'AP/2026/003']);
+    expect(file.data.map((r) => String(r['APP ID']))).toEqual(Array(3).fill('8200001'));
+    expect([file.data[0]['Tender: result'], String(file.data[0]['Tender: Tender/Proposal ID'])]).toEqual(['Found', '7200001']);
+    const about = file.about.map((r) => r.join(' | ')).join('\n');
+    expect(about).toContain('Project > APP > Tender');
+    expect(about).toContain(`Project | ${PROJECT_WORLD.name} (${org}), 2024-2025 to 2027-2028`);
+    expect(about).toContain("Financial years | 2024-2025: 3 packages; 2025-2026: no APP of the project; 2026-2027: no APP of the project; 2027-2028: skipped, the project isn't in e-GP's project list for 2027-2028");
+
+    // The choice is remembered for next time.
+    await t.panel.locator('#run-new').click();
+    await t.panel.locator('#lookup-open').click();
+    await expect(t.panel.locator('button[data-mode="project"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(t.panel.locator('#lookup-org')).toContainText(org);
+    await expect(t.panel.locator('#lookup-project')).toHaveValue(PROJECT_WORLD.name);
   } finally {
     await t.close();
   }

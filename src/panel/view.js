@@ -167,8 +167,8 @@ function filterCard(flow, filter, scan, loggedIn, on, note) {
 function lookupEntry(state, on) {
   return h('section', { class: 'lookup-entry', id: 'lookup-entry' },
     h('div', { class: 'lookup-entry-text' },
-      h('b', {}, 'Have Tender IDs?'),
-      h('span', { class: 'hint' }, state.onPortal ? 'Follow them through APP, notice, contract and experience.' : 'Open any e-GP page in this tab first.')),
+      h('b', {}, 'Have Tender IDs, APP IDs or a project?'),
+      h('span', { class: 'hint' }, state.onPortal ? 'Follow them through APP, tender, contract and experience.' : 'Open any e-GP page in this tab first.')),
     h('button', { id: 'lookup-open', type: 'button', class: 'btn', disabled: !state.onPortal, onclick: () => on.openLookup() }, 'Lookup by ID'));
 }
 

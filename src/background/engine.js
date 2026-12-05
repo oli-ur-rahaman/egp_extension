@@ -155,7 +155,7 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
     run.stats.rows = await store.countRows(run.id);
     const st = run.stats;
     const parts = !run.lookup ? [plural(st.rows, 'row')] : run.lookup.cfg.mode === 'app'
-      ? [`${count(run.lookup.done)} of ${count(run.lookup.packages ?? 0)} packages traced, from ${count(run.lookup.total)} ${run.lookup.total === 1 ? run.lookup.cfg.inputName : run.lookup.cfg.inputPlural}`]
+      ? [`${count(run.lookup.done)} of ${count(run.lookup.packages ?? 0)} packages traced, from ${count(run.lookup.total)} ${run.lookup.from?.project ? (run.lookup.total === 1 ? 'financial year' : 'financial years') : run.lookup.total === 1 ? run.lookup.cfg.inputName : run.lookup.cfg.inputPlural}`]
       : [`${count(run.lookup.done)} of ${count(run.lookup.total)} ${run.lookup.cfg.inputPlural} traced`];
     if (run.offices) parts.push(`${count(run.officeIndex)} of ${plural(run.offices.length, 'report')} read`);
     if (run.clusters.length || run.lookup) parts.push(`${count(st.detailDone)} detail ${st.detailDone === 1 ? 'page' : 'pages'} read`);
@@ -357,20 +357,32 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
           : `${next.name} stage, for all ${count(run.lookup.packages)} ${run.lookup.packages === 1 ? 'package' : 'packages'}.`);
         continue;
       }
+      // D87: what the portal's department, office and project lists answered, kept for every row.
+      const memo = (run.lookup.memo ??= {});
       // APP mode's first pass: each APP ID's list, every page, then one row per package (M15 L2).
       if (stageId === PLAN) {
         if (row.kind !== 'appId') {
           run.lookup.cursor = row.seq;
           continue;
         }
-        const step = nextPlanStep(row, cfg);
-        const result = await timed(run, 'list', () => transport.list(run, step.page, run.size, step.fields, step.flowId));
-        if (result.outcome !== 'OK' && result.outcome !== 'EMPTY') {
-          if (await handleBad(run, result)) return;
-          await pause(run, 'shape', `${PAUSE_TEXT.shape} ${result.reason ?? ''}`.trim());
+        const step = nextPlanStep(row, cfg, memo);
+        if (step.kind === 'source') {
+          // D89: the year's project list, for the project's number in that year.
+          const answer = await timed(run, 'list', () => transport.lookup(run, step.source, step.params));
+          applySource(memo, step, answer);
           return;
         }
-        applyPlan(row, step, result, cfg);
+        if (step.kind === 'list') {
+          const result = await timed(run, 'list', () => transport.list(run, step.page, run.size, step.fields, step.flowId));
+          if (result.outcome !== 'OK' && result.outcome !== 'EMPTY') {
+            if (await handleBad(run, result)) return;
+            await pause(run, 'shape', `${PAUSE_TEXT.shape} ${result.reason ?? ''}`.trim());
+            return;
+          }
+          applyPlan(row, step, result, cfg);
+        } else {
+          applyPlan(row, step, { empty: true }, cfg);
+        }
         if (row.plan.done) {
           const packages = packageRows(row, cfg);
           await store.addRows(run.id, packages);
@@ -380,8 +392,9 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
           run.lookup.packages = (run.lookup.packages ?? 0) + packages.length;
           const tally = (run.lookup.tally[PLAN] ??= {});
           tally[row.plan.result] = (tally[row.plan.result] ?? 0) + 1;
-          const named = row.search ? `The APP search (${row.search.label})` : `APP ${row.key}`;
-          note(run, 'info', packages.length ? `${named}: ${count(packages.length)} ${packages.length === 1 ? 'package' : 'packages'}.` : `${named}: not found, or no packages.`);
+          const named = row.search?.project ? `Financial year ${row.search.label}` : row.search ? `The APP search (${row.search.label})` : `APP ${row.key}`;
+          const nothing = row.plan.why ? `skipped, ${row.plan.why}` : row.search?.project ? 'no APP of the project' : 'not found, or no packages';
+          note(run, row.plan.why ? 'warn' : 'info', packages.length ? `${named}: ${count(packages.length)} ${packages.length === 1 ? 'package' : 'packages'}.` : `${named}: ${nothing}.`);
           run.stats.rows = run.lookup.packages;
         } else {
           await store.updateRow(run.id, row.key, { plan: row.plan });
@@ -389,8 +402,6 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         return;
       }
       const seen = (run.lookup.seen ??= {});
-      // D87: what the portal's department and office lists answered, kept for every package.
-      const memo = (run.lookup.memo ??= {});
       const step = nextStep(row, cfg, stageId, seen, memo);
       const stageNow = cfg.stages.find((x) => x.id === stageId);
       if (!step) {
@@ -653,7 +664,7 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
       };
       const login = plan.loggedIn === true ? ' Logged in.' : plan.loggedIn === false ? ' Logged out.' : '';
       note(run, 'info', plan.lookup
-        ? `Started: ${plan.lookup.searches ? `the packages of an APP search (${plan.lookup.from?.text ?? ''})` : `${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural}`} to trace, stage by stage: ${plan.lookup.cfg.order.map((id) => plan.lookup.cfg.stages.find((x) => x.id === id)?.name ?? "the APP's packages").join(', ')}.${login}`
+        ? `Started: ${plan.lookup.from?.project ? `the project ${plan.lookup.from.text}` : plan.lookup.searches ? `the packages of an APP search (${plan.lookup.from?.text ?? ''})` : `${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural}`} to trace, stage by stage: ${plan.lookup.cfg.order.map((id) => plan.lookup.cfg.stages.find((x) => x.id === id)?.name ?? "the APP's packages").join(', ')}.${login}`
         : plan.offices
         ? `Started: ${plural(plan.offices.length, 'report')} to read.${login}`
         : `Started: ${plural(plan.rows ?? 0, 'row')} on ${plural(plan.totalPages ?? 1, 'list page')}${plan.searches ? `, ${count(plan.searches.length)} offices searched one at a time` : ''}; ${run.clusters.length ? 'with detail pages' : 'list only'}.${login}`);
@@ -661,10 +672,10 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         const app = plan.lookup.cfg.mode === 'app';
         // M15-T16: an APP page search stands in for the APP IDs, one input row per search (one per office when several).
         const inputs = plan.lookup.searches ?? plan.lookup.ids.map((id) => ({ key: id }));
-        await store.addRows(run.id, inputs.map((x) => (app ? { key: x.key, kind: 'appId', pending: 1, plan: { packages: [] }, ...(x.fields ? { search: { fields: x.fields, label: x.label } } : {}) } : { key: x.key, pending: 1, lk: {} })));
+        await store.addRows(run.id, inputs.map((x) => (app ? { key: x.key, kind: 'appId', pending: 1, plan: { packages: [] }, ...(x.fields ? { search: { fields: x.fields, label: x.label, ...(x.project ? { project: x.project } : {}) } } : {}) } : { key: x.key, pending: 1, lk: {} })));
         run.stats.rows = app ? 0 : plan.lookup.ids.length;
         const first = plan.lookup.cfg.stages.find((x) => x.id === plan.lookup.cfg.order[0]);
-        const many = plan.lookup.searches ? (plan.lookup.ids.length === 1 ? 'APP search' : 'APP searches') : plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural;
+        const many = plan.lookup.from?.project ? (plan.lookup.ids.length === 1 ? 'financial year' : 'financial years') : plan.lookup.searches ? (plan.lookup.ids.length === 1 ? 'APP search' : 'APP searches') : plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural;
         note(run, 'info', first ? `${first.name} stage, for all ${count(plan.lookup.ids.length)} ${many}.` : `Reading the packages of ${count(plan.lookup.ids.length)} ${many}.`);
       }
       await store.saveRun(run);

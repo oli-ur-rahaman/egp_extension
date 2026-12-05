@@ -1,7 +1,7 @@
 {
   "$comment": "Site Profile: everything the tool knows about the portal. Evidence: docs/recon/. Decisions (D#): docs/PROJECT_PLAN.md section 8. Selectors and cell splits are proven against saved pages in stage B2.",
   "site": { "host": "www.eprocure.gov.bd", "baseUrl": "https://www.eprocure.gov.bd", "language": "English" },
-  "profileVersion": "1.12.0",
+  "profileVersion": "1.13.0",
   "capturedAt": "2026-11-06",
   "pageStates": {
     "loginForm": "#txtPassword",
@@ -62,6 +62,13 @@
       "valueMap": { "Development": "Aid or Grant", "Revenue": "Government", "Own fund": "Own fund" },
       "answer": "optionsHtml",
       "note": "param1 is the budget word from valueMap; empty when none is chosen. startDate is the financial year's text."
+    },
+    "appYears": {
+      "url": "/resources/common/AdvAPPSearch.jsp",
+      "method": "GET",
+      "answer": "selectOptions",
+      "select": "#cmbYear",
+      "note": "D89: the financial years the APP search offers, read from its own page (2026-11-05: 2027-2028 down to older years)."
     }
   },
   "lookup": {
@@ -106,6 +113,16 @@
       "maxNotices": 8,
       "keepCandidates": 20,
       "leftOutLoggedOut": ["LTM", "RFQ", "RFQU", "RFQL"]
+    },
+    "projectMode": {
+      "$comment": "D89 (owner, 2026-12-06): Lookup by Project, its own flow. The user picks an organisation, a first financial year and a project from that year's list; every year from it to the latest the APP search offers is searched by organisation, year and project only, then each APP's packages go on as in Lookup by APP ID. The project list is per year for the whole country (insight 106), and a project's number may differ by year, so each later year's number is found by the project's name.",
+      "input": { "name": "Project", "plural": "Projects" },
+      "departmentSource": "departmentTree",
+      "yearsSource": "appYears",
+      "projectsSource": "appProjectCombo",
+      "yearParam": "startDate",
+      "projectParams": { "param1": "" },
+      "fields": { "department": "departmentId", "year": "financialYear", "project": "project" }
     },
     "stages": [
       {

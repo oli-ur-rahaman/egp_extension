@@ -12,6 +12,7 @@ import { isPwdList, loadOfficeTree, rememberLive, TREE_KEY } from '../shared/off
 import { buildPlanSheet, renderRun } from './run-view.js';
 import { buildLookupWorkbook, buildWorkbook, fileName } from '../shared/export.js';
 import { buildLookupSheet } from './lookup-view.js';
+import { parseOptions } from '../shared/lookup.js';
 import { saveFile } from './save-file.js';
 import { logFileName, logJson, logText } from '../shared/run-log.js';
 import { buildXlsx } from '../shared/xlsx-writer.js';
@@ -273,7 +274,48 @@ const on = {
 // --- Lookup by ID (M15)
 
 const LOOKUP_KEY = 'lookup:choice';
-const lookupName = (/** @type {any} */ profile, /** @type {any} */ run) => (run?.lookup?.from ? 'Project > APP > Tender' : `Lookup by ${run?.lookup?.cfg.mode === 'app' ? profile.lookup.appMode.input.name : profile.lookup.input.name}`);
+const lookupName = (/** @type {any} */ profile, /** @type {any} */ run) => (run?.lookup?.from?.project ? 'Project > APP > Tender' : run?.lookup?.from ? 'APP search > Tender' : `Lookup by ${run?.lookup?.cfg.mode === 'app' ? profile.lookup.appMode.input.name : profile.lookup.input.name}`);
+
+/**
+ * D89: what Lookup by Project reads from the portal: the financial years, a year's projects (kept per year while the
+ * panel is open), and the organisation, picked from e-GP's department tree in a sheet of its own.
+ * @param {any} profile @param {(remembered: any) => void} show redraws the lookup sheet with what was chosen
+ */
+function projectHelp(profile, show) {
+  const pm = profile.lookup.projectMode;
+  if (!pm || !profile.lookup.appMode) return undefined;
+  /** @type {Record<string, Promise<any>>} */
+  const cache = {};
+  const read = (/** @type {string} */ key, /** @type {string} */ sourceId, /** @type {any} */ params) => (cache[key] ??= ask(MSG.LOOKUP, { sourceId, params }).then((/** @type {any} */ reply) => reply.nodes, (/** @type {any} */ err) => {
+    delete cache[key];
+    throw err;
+  }));
+  const appFlow = profile.flows[profile.lookup.stages.find((/** @type {any} */ s) => s.id === profile.lookup.appMode.appStage).flow];
+  const deptFilter = appFlow.filters.find((/** @type {any} */ f) => f.source === pm.departmentSource);
+  /** @type {Record<string, any[]>} */
+  const nodes = {};
+  return {
+    years: () => read('years', pm.yearsSource, {}),
+    projects: (/** @type {string} */ year) => read(`projects:${year}`, pm.projectsSource, { ...(pm.projectParams ?? {}), [pm.yearParam]: year }).then((/** @type {string} */ html) => parseOptions(html)),
+    pickOrg: (/** @type {any} */ kept) => {
+      const picker = /** @type {any} */ (buildPicker({
+        filter: deptFilter,
+        multi: false,
+        chosen: kept.project?.dept ?? {},
+        nodes: (key) => nodes[key],
+        load: async (key, id) => (nodes[key] = await read(`tree:${id}`, pm.departmentSource, { id })),
+        expanded: new Set(),
+        onExpandChange: () => {},
+        onPick: (/** @type {any} */ picked) => show({ ...kept, project: { ...kept.project, dept: { id: picked.id, name: picked.name } } }),
+        onClose: () => show(kept),
+        scrollTop: 0,
+        onScroll: () => {},
+      }));
+      sheetEl.replaceChildren(picker);
+      picker.restore();
+    },
+  };
+}
 
 /** Opens the lookup screen. Works from any e-GP page; the login state is asked of the portal (insight 64). */
 /**
@@ -287,14 +329,15 @@ async function openLookup(from = null) {
     const profile = await loadProfile();
     const remembered = /** @type {any} */ ((await chrome.storage.local.get(LOOKUP_KEY))[LOOKUP_KEY] ?? null);
     setStatus('ok', 'Ready');
-    sheetEl.replaceChildren(buildLookupSheet({
+    const show = (/** @type {any} */ chosenSoFar) => sheetEl.replaceChildren(buildLookupSheet({
       profile,
       loggedIn: state.loggedIn,
-      remembered,
+      remembered: chosenSoFar,
       from,
+      project: from ? undefined : projectHelp(profile, show),
       onClose: closeSheet,
       onStart: async (/** @type {any} */ choice) => {
-        await chrome.storage.local.set({ [LOOKUP_KEY]: { ticked: choice.ticked, chosen: choice.chosen, mode: choice.mode } });
+        await chrome.storage.local.set({ [LOOKUP_KEY]: { ticked: choice.ticked, chosen: choice.chosen, mode: choice.sheetMode ?? choice.mode, ...(choice.project ? { project: choice.project } : {}) } });
         try {
           const run = /** @type {any} */ (await ask(MSG.LOOKUP_START, choice));
           shownRun = { ...run, flowName: lookupName(profile, run) };
@@ -306,6 +349,7 @@ async function openLookup(from = null) {
         }
       },
     }));
+    show(remembered);
     sheetEl.hidden = false;
     document.getElementById('lookup-ids')?.focus({ preventScroll: true });
   } catch (err) {

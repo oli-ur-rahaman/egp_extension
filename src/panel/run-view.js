@@ -141,7 +141,7 @@ export function buildPlanSheet({ flow, plan, remembered, limit, onStart, onClose
       !report && !plan.searches && h('p', { class: 'plan-sub' }, empty ? 'The portal has no records for these filters.' : `${n(plan.totalPages)} list ${plan.totalPages === 1 ? 'page' : 'pages'} at ${plan.size} rows each, as the portal counts them right now.`),
       // M15-T16: Project > APP > Tender. This search's packages go on to their tenders instead of a plain list.
       onTrace && !empty && !tooBig && h('div', { class: 'trace-offer', id: 'plan-trace-offer' },
-        h('p', { class: 'plan-sub' }, 'Project > APP > Tender: follow each of these packages to its tender, contract and experience record, in one file.'),
+        h('p', { class: 'plan-sub' }, 'Follow each of these packages to its tender, contract and experience record, in one file.'),
         h('button', { id: 'plan-trace', type: 'button', class: 'btn wide', onclick: () => onTrace() }, 'Trace each package to its tender')),
       tooBig && banner('bad', `A search by this kind of filter can't go over ${n(limit)} rows. Add Department and a date window to narrow it.`, 'Too many rows'),
       detail && h('h3', { class: 'plan-h' }, 'Detail-page data to collect'),

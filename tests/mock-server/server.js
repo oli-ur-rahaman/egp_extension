@@ -80,6 +80,17 @@ export const APP_WORLD = {
   decoy: { tender: '7200009', app: '8200099', no: 'XX/2026/009', title: 'Mock Road Other', method: 'OTM', status: 'Live' },
 };
 
+/**
+ * D89: one project across years, as on the portal: each year's project list numbers it anew (insight 106), and only
+ * 2024-2025 holds its APP (the APP world's). 2027-2028's list hasn't the project at all; another project is a decoy.
+ */
+export const PROJECT_WORLD = {
+  name: 'Mock Project Alpha',
+  numbers: { '2024-2025': '5101', '2025-2026': '5102', '2026-2027': '5103' },
+  appYear: '2024-2025',
+  decoy: { name: 'Mock Project Alphabet', number: '5199' },
+};
+
 const swap = (html, pairs) => pairs.reduce((out, [from, to]) => (from ? out.split(from).join(to) : out), html);
 
 function lookupWorld() {
@@ -186,6 +197,14 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
   function appWorldList(flowId, form, value) {
     const shown = appWorld.tenders.filter((t) => !(t.ltm && !state.loggedIn));
     // M15-T16: with appWorldSearch on, an APP page search (no APP ID), as for a project, lists the APP world's packages.
+    if (flowId === 'app_info') {
+      // D89: an APP search by project: the project's own number for that year finds the APP world's packages in its APP's year.
+      const project = (form.get(profile.lookup.projectMode.fields.project) ?? '').trim();
+      const year = (form.get(profile.lookup.projectMode.fields.year) ?? '').trim();
+      if (Object.values(PROJECT_WORLD.numbers).includes(project) || project === PROJECT_WORLD.decoy.number) {
+        return worldPage(flowId, project === PROJECT_WORLD.numbers[PROJECT_WORLD.appYear] && year === PROJECT_WORLD.appYear ? appWorld.appRows : []);
+      }
+    }
     if (flowId === 'app_info') return value === appWorld.app || (!value && state.appWorldSearch) ? worldPage(flowId, appWorld.appRows) : null;
     if (flowId === 'tender_info' && !value) {
       // Only the method is simulated of the search's facts; enough to tell the packages apart.
@@ -306,6 +325,13 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
       const options = window.document.querySelector('select')?.innerHTML ?? '';
       window.close();
       return htmlOf(res, 200, options);
+    }
+    if (url.pathname === profile.sharedSources.appProjectCombo.url && form.get('funName') === profile.sharedSources.appProjectCombo.fixed.funName) {
+      // D89: a year's project list, of every organisation; the project's number differs by year.
+      const year = (form.get(profile.lookup.projectMode.yearParam) ?? '').trim();
+      const number = PROJECT_WORLD.numbers[year];
+      const options = [[' ', '-- Select Project --'], ...(number ? [[number, PROJECT_WORLD.name]] : []), [PROJECT_WORLD.decoy.number, PROJECT_WORLD.decoy.name], ['5300', 'Mock Project Gamma']];
+      return htmlOf(res, 200, options.map(([v, t]) => `<option value="${v}">${t}</option>`).join(''));
     }
     if (url.pathname === profile.sharedSources.departmentTree.url) {
       // The real tree answers one branch at a time, and a branch's children are new items.

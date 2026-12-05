@@ -37,6 +37,11 @@ const TREE = {
   5: [{ attr: { id: 'deptid_51', dname: 'Road Transport and Highways Division' } }],
   51: [{ attr: { id: 'deptid_512', dname: 'Roads and Highways Department' } }],
 };
+/** D89: the project's lists by year: numbered anew each year, with a decoy whose name only begins the same. */
+const PROJECT_LISTS = {
+  '2025-2026': '<option value=" ">-- Select Project --</option><option value="PX">Alpha Project Phase 2</option><option value="P2">ALPHA PROJECT</option>',
+  '2026-2027': '<option value=" ">-- Select Project --</option><option value="PX">Alpha Project Phase 2</option>',
+};
 const OFFICES = { 512: '<option value="0">-- Select --</option><option value="7001">RHD Office  B</option><option value="7002">RHD Office C &amp; D</option>' };
 const tenders = [
   { id: '3001', method: 'OTM', title: 'Highway Nine', pub: '03-Oct-2026', app: '902', pkg: 'R/1 Highway Nine', status: 'Live', dept: '512', office: '7001' },
@@ -97,6 +102,7 @@ function scriptedPortal({ loggedIn = true } = {}) {
     session: async () => ({ loggedIn }),
     lookup: async (_run, source, params) => {
       calls.push({ kind: 'lookup', source, params });
+      if (source === profile.lookup.projectMode.projectsSource) return PROJECT_LISTS[params[profile.lookup.projectMode.yearParam]] ?? '';
       return source === 'departmentTree' ? TREE[params.id] ?? [] : OFFICES[params.departmentId] ?? '';
     },
   };
@@ -316,6 +322,37 @@ describe('Project > APP > Tender (M15-T16)', () => {
     expect(rows.find((r) => r.lk.app.records[0].list.package_no === 'P/1').lk.tender.records[0].key).toBe('2001');
     expect(lookupRows(done, await store.allRows(run.id))).toHaveLength(6);
     expect(done.log.some((e) => e.text === 'The APP search (Project: P1): 6 packages.')).toBe(true);
+  });
+});
+
+describe('Lookup by Project (D89)', () => {
+  it("every year from the first: the project found by name in each later year's list, a year without it skipped", async () => {
+    const transport = scriptedPortal();
+    const store = memoryStore();
+    const engine = createEngine({ store, transport, pacing, sleep: async () => {}, random: () => 0 });
+    const f = profile.lookup.projectMode.fields;
+    const years = ['2024-2025', '2025-2026', '2026-2027'];
+    // As the panel sends it: the first year's number is known from the list the project was chosen from.
+    const searches = years.map((y, i) => ({ key: y, label: y, project: 'Alpha  Project', fields: { [f.department]: '21', [f.year]: y, ...(i === 0 ? { [f.project]: 'P1' } : {}) } }));
+    const run = await engine.start({ tabId: 1, flowId: null, fields: {}, shown: [], loggedIn: true, size: 100, lookup: { cfg: config(true), ids: years, searches, from: { text: 'Alpha Project (PWD), 2024-2025 to 2026-2027', project: true } } });
+    const done = await settled(store, run.id);
+    expect(done.status).toBe('finished');
+    expect(done.lookup).toMatchObject({ total: 3, packages: 6, done: 6 });
+    // The later years' lists are read once each; the decoy whose name only begins the same is never taken.
+    expect(transport.calls.filter((c) => c.kind === 'lookup' && c.source === profile.lookup.projectMode.projectsSource).map((c) => c.params[profile.lookup.projectMode.yearParam])).toEqual(['2025-2026', '2026-2027']);
+    expect(done.lookup.memo.projects).toEqual({ '2025-2026': 'P2', '2026-2027': '' });
+    const appSearches = transport.calls.filter((c) => c.flowId === 'app_info' && c.kind === 'list').map((c) => [c.fields[f.year], c.fields[f.project], c.fields[f.department]]);
+    expect(appSearches).toEqual([['2024-2025', 'P1', '21'], ['2025-2026', 'P2', '21']]);
+    expect(done.log.map((e) => e.text)).toEqual(expect.arrayContaining([
+      "Started: the project Alpha Project (PWD), 2024-2025 to 2026-2027 to trace, stage by stage: the APP's packages, APP, Tender, Contract. Logged in.",
+      'Financial year 2024-2025: 6 packages.',
+      'Financial year 2025-2026: no APP of the project.',
+      "Financial year 2026-2027: skipped, the project isn't in e-GP's project list for 2026-2027.",
+    ]));
+    const all = await store.allRows(run.id);
+    expect(all.filter((r) => r.kind === 'package').every((r) => r.appId === '901' && r.from === '2024-2025')).toBe(true);
+    // A year with no APP has no row in the file; the About sheet lists every year.
+    expect(lookupRows(done, all)).toHaveLength(6);
   });
 });
 
