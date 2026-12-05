@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createEngine, TabGone } from '../../src/background/engine.js';
-import { estimateLookupApp, lookupConfig, parseDay, rankCandidates, resultText, tenderSearch } from '../../src/shared/lookup.js';
+import { applySource, estimateLookupApp, lookupConfig, parseDay, parseOptions, rankCandidates, resultText, tenderSearch, whereOf } from '../../src/shared/lookup.js';
 import { buildProfile } from '../../src/shared/profile.js';
 import { lookupRows } from '../../src/shared/export.js';
 
@@ -29,14 +29,24 @@ const packages = [
   { id: 'k5', no: 'P/5', title: 'Same Name', method: 'OTM' },
   { id: 'k6', no: 'P/6', title: 'Same Name', method: 'OTM' },
 ];
+/** APP 902: Roads and Highways, not PWD: its department and office IDs come from the portal's own lists (D87). */
+const rhd = { id: 'r1', no: 'R/1', title: 'Highway Nine', method: 'OTM' };
+const RHD_DETAIL = { ministry: 'Ministry of Road Transport and Bridges', division: 'Road Transport and Highways Division', organization_detail: 'Roads and Highways Department' };
+const TREE = {
+  0: [{ attr: { id: 'deptid_5', dname: 'Ministry of Road Transport and Bridges' } }, { attr: { id: 'deptid_6', dname: 'Ministry of Housing and Public Works' } }],
+  5: [{ attr: { id: 'deptid_51', dname: 'Road Transport and Highways Division' } }],
+  51: [{ attr: { id: 'deptid_512', dname: 'Roads and Highways Department' } }],
+};
+const OFFICES = { 512: '<option value="0">-- Select --</option><option value="7001">RHD Office  B</option><option value="7002">RHD Office C &amp; D</option>' };
 const tenders = [
-  { id: '2001', method: 'OSTETM', title: 'Road One', pub: '05-Oct-2026', app: '901', pkg: 'P/1 Road One', status: 'Contract Awarded' },
+  { id: '3001', method: 'OTM', title: 'Highway Nine', pub: '03-Oct-2026', app: '902', pkg: 'R/1 Highway Nine', status: 'Live', dept: '512', office: '7001' },
+  { id: '2001', method: 'OSTETM', title: 'Road One', pub: '05-Oct-2026', app: '901', pkg: 'P/1 Road One', status: 'Contract Awarded', dept: '21', office: '933' },
   // Another APP's tender, published nearer the plan: it must not be taken for P/1.
-  { id: '2009', method: 'OSTETM', title: 'Road Other', pub: '01-Oct-2026', app: '777', pkg: 'X/9 Road Other', status: 'Live' },
-  { id: '2002', method: 'OTM', title: 'Bridge Two (Revised)', pub: '20-Oct-2026', app: '901', pkg: 'P/2 Bridge Two', status: 'Live' },
-  { id: '2003', method: 'LTM', title: 'Culvert Three', pub: '02-Oct-2026', app: '901', pkg: 'P/3 Culvert Three', status: 'Live', ltm: true },
-  { id: '2006', method: 'OTM', title: 'Same Name', pub: '01-Oct-2026', app: '901', pkg: 'P/6 Same Name', status: 'Live' },
-  { id: '2005', method: 'OTM', title: 'Same Name', pub: '03-Oct-2026', app: '901', pkg: 'P/5 Same Name', status: 'Live' },
+  { id: '2009', method: 'OSTETM', title: 'Road Other', pub: '01-Oct-2026', app: '777', pkg: 'X/9 Road Other', status: 'Live', dept: '21', office: '933' },
+  { id: '2002', method: 'OTM', title: 'Bridge Two (Revised)', pub: '20-Oct-2026', app: '901', pkg: 'P/2 Bridge Two', status: 'Live', dept: '21', office: '933' },
+  { id: '2003', method: 'LTM', title: 'Culvert Three', pub: '02-Oct-2026', app: '901', pkg: 'P/3 Culvert Three', status: 'Live', ltm: true, dept: '21', office: '933' },
+  { id: '2006', method: 'OTM', title: 'Same Name', pub: '01-Oct-2026', app: '901', pkg: 'P/6 Same Name', status: 'Live', dept: '21', office: '933' },
+  { id: '2005', method: 'OTM', title: 'Same Name', pub: '03-Oct-2026', app: '901', pkg: 'P/5 Same Name', status: 'Live', dept: '21', office: '933' },
 ];
 
 function scriptedPortal({ loggedIn = true } = {}) {
@@ -50,6 +60,7 @@ function scriptedPortal({ loggedIn = true } = {}) {
   const rowsOf = (flowId, fields) => {
     if (flowId === 'app_info') {
       // M15-T16: a Project search on the APP page lists APP 901's packages too.
+      if (fields[APP] === '902') return [{ key: rhd.id, values: { app_id: '902', organization: 'Roads and Highways Department', procuring_entity: 'RHD Office B', procurement_nature: 'Works', procurement_method: rhd.method, package_no: rhd.no, package_description: rhd.title }, open: { pkgId: rhd.id } }];
       if (fields[APP] !== '901' && fields.project !== 'P1') return [];
       return packages.map((p) => ({ key: p.id, values: { app_id: '901', organization: 'Public Works Department (PWD)', procuring_entity: 'Office A', procurement_nature: 'Works', procurement_method: p.method, package_no: p.no, package_description: p.title }, open: { pkgId: p.id } }));
     }
@@ -58,6 +69,8 @@ function scriptedPortal({ loggedIn = true } = {}) {
       return tenders
         .filter((t) => !(t.ltm && !loggedIn))
         .filter((t) => !fields.procMethod || METHOD[t.method] === fields.procMethod)
+        .filter((t) => !fields.departmentId || t.dept === fields.departmentId)
+        .filter((t) => !fields.office || t.office === fields.office)
         .filter((t) => inWindow(t, fields))
         .map((t) => ({ key: t.id, values: { tender_id: t.id, title: t.title, publishing_datetime: `${t.pub} 10:00`, status: t.status }, open: { id: t.id } }));
     }
@@ -74,7 +87,7 @@ function scriptedPortal({ loggedIn = true } = {}) {
     },
     detail: async (_run, row, flowId) => {
       calls.push({ kind: 'detail', flowId, key: row.key });
-      if (flowId === 'app_info') return { outcome: 'OK', values: { procurement_type: 'NCT', budget_type: 'Development', expected_advertisement: '01-Oct-2026', financial_year: '2026-2027' }, unknown: [], lots: 1 };
+      if (flowId === 'app_info') return { outcome: 'OK', values: { procurement_type: 'NCT', budget_type: 'Development', expected_advertisement: '01-Oct-2026', financial_year: '2026-2027', ...(row.open?.pkgId === rhd.id ? RHD_DETAIL : {}) }, unknown: [], lots: 1 };
       if (flowId === 'tender_info') {
         const t = tenders.find((x) => x.id === row.open.id);
         return { outcome: 'OK', values: { app_id: t.app, package: t.pkg }, unknown: [], lots: 1 };
@@ -82,6 +95,10 @@ function scriptedPortal({ loggedIn = true } = {}) {
       return { outcome: 'OK', values: { got: 1 }, unknown: [], lots: 1 };
     },
     session: async () => ({ loggedIn }),
+    lookup: async (_run, source, params) => {
+      calls.push({ kind: 'lookup', source, params });
+      return source === 'departmentTree' ? TREE[params.id] ?? [] : OFFICES[params.departmentId] ?? '';
+    },
   };
 }
 
@@ -148,23 +165,53 @@ describe('the profile\'s APP mode', () => {
 
 describe('the eTender search for a package (insight 112)', () => {
   const cfg = config(true);
-  const row = (method, detail = { procurement_type: 'NCT', budget_type: 'Development', expected_advertisement: '07-Dec-2026' }) => ({ appId: '901', kind: 'package', lk: { app: { records: [{ list: { organization: 'Public Works Department (PWD)', procuring_entity: 'office a', procurement_nature: 'Works', procurement_method: method }, detail }] } } });
-  it('every exact fact is a filter: department, office, nature, method, type, budget, and a window around the plan', () => {
-    expect(tenderSearch(row('OSTETM'), cfg, 0)).toEqual({ blank: 'tender', departmentId: '21', office: '933', procNature: '2', procMethod: '15', procType: 'NCT', budgetType: 'Development', pubDtFrm: '09/08/2026', pubDtTo: '05/12/2026' });
+  const row = (method, detail = { procurement_type: 'NCT', budget_type: 'Development', expected_advertisement: '01-Oct-2026' }) => ({ appId: '901', kind: 'package', lk: { app: { records: [{ list: { organization: 'Public Works Department (PWD)', procuring_entity: 'office a', procurement_nature: 'Works', procurement_method: method }, detail }] } } });
+  it('every exact fact is a filter: organisation, office, nature, method, type, budget, and the planned day', () => {
+    expect(tenderSearch(row('OSTETM'), cfg, 0)).toEqual({ blank: 'tender', departmentId: '21', office: '933', procNature: '2', procMethod: '15', procType: 'NCT', budgetType: 'Development', pubDtFrm: '01/10/2026', pubDtTo: '01/10/2026' });
   });
-  it('the second attempt drops the dates, the third the method', () => {
-    expect(tenderSearch(row('OTM'), cfg, 1)).not.toHaveProperty('pubDtFrm');
-    expect(tenderSearch(row('OTM'), cfg, 2)).not.toHaveProperty('procMethod');
+  it('D87: four windows after the planned day, none before it, none without dates; the method is in every one', () => {
+    const windows = [0, 1, 2, 3].map((i) => tenderSearch(row('OTM'), cfg, i));
+    expect(windows.map((f) => [f.pubDtFrm, f.pubDtTo])).toEqual([['01/10/2026', '01/10/2026'], ['02/10/2026', '08/10/2026'], ['09/10/2026', '31/10/2026'], ['01/11/2026', '30/11/2026']]);
+    expect(windows.every((f) => f.procMethod === METHOD.OTM)).toBe(true);
+    expect(m.attempts).toHaveLength(4);
   });
-  it('no planned date: the financial year\'s start stands in; neither: the dated attempts are skipped', () => {
-    expect(tenderSearch(row('OTM', { financial_year: '2025-2026' }), cfg, 0)).toMatchObject({ pubDtFrm: '03/03/2025' });
+  it('a window not reached yet is not searched', () => {
+    expect(tenderSearch(row('OTM', { expected_advertisement: '30-Nov-2026' }), cfg, 2)).toBeNull();
+  });
+  it('no planned date: the financial year\'s start stands in; neither: nothing is searched', () => {
+    expect(tenderSearch(row('OTM', { financial_year: '2025-2026' }), cfg, 0)).toMatchObject({ pubDtFrm: '01/07/2025', pubDtTo: '01/07/2025' });
     expect(tenderSearch(row('OTM', {}), cfg, 0)).toBeNull();
   });
-  it('another department: no department or office is guessed', () => {
-    const r = row('OTM');
-    r.lk.app.records[0].list.organization = 'Roads and Highways Department';
-    expect(tenderSearch(r, cfg, 0)).not.toHaveProperty('departmentId');
-    expect(tenderSearch(r, cfg, 0)).not.toHaveProperty('office');
+  it('Framework Agreement is wired but off while E1 stands', () => {
+    const framework = fact('isFrame');
+    expect(framework).toMatchObject({ detail: 'framework_offices', filled: '1', empty: '2' });
+    expect(framework.off).toMatch(/E1/);
+    expect(tenderSearch(row('OTM', { framework_offices: 'Office X', expected_advertisement: '01-Oct-2026' }), cfg, 0)).not.toHaveProperty('isFrame');
+    const on = config(true);
+    on.appMode.facts = on.appMode.facts.map((f) => (f.requestField === 'isFrame' ? { ...f, off: undefined } : f));
+    expect(tenderSearch(row('OTM', { framework_offices: 'Office X', expected_advertisement: '01-Oct-2026' }), on, 0)).toMatchObject({ isFrame: '1' });
+    expect(tenderSearch(row('OTM'), on, 0)).toMatchObject({ isFrame: '2' });
+  });
+  it('D87: another organisation: its ID from the department list, down by the package page\'s names; its office from its office list', () => {
+    const rec = { list: { organization: 'Roads and Highways Department', procuring_entity: 'RHD office b' }, detail: RHD_DETAIL };
+    const memo = {};
+    let where = whereOf(rec, cfg.appMode, memo);
+    const asked = [];
+    while ('need' in where) {
+      asked.push(where.need.memo.join(':'));
+      const answer = where.need.source === 'departmentTree' ? TREE[where.need.params.id] : OFFICES[where.need.params.departmentId];
+      applySource(memo, where.need, answer);
+      where = whereOf(rec, cfg.appMode, memo);
+    }
+    expect(asked).toEqual(['tree:0', 'tree:5', 'tree:51', 'offices:512']);
+    expect(where).toMatchObject({ dept: '512', office: '7001' });
+    expect(parseOptions(OFFICES[512])).toEqual([{ value: '7001', text: 'RHD Office B' }, { value: '7002', text: 'RHD Office C & D' }]);
+  });
+  it('an organisation not in the list isn\'t searched; an office not in it is searched by the organisation only', () => {
+    const memo = { tree: { 0: [{ id: '5', name: 'Ministry of Road Transport and Bridges' }], 5: [] } };
+    expect(whereOf({ list: { organization: 'Nowhere Board' }, detail: { ministry: 'Ministry of Road Transport and Bridges', organization_detail: 'Nowhere Board' } }, cfg.appMode, memo)).toMatchObject({ dept: null });
+    const known = { tree: { 0: TREE[0].map((n) => ({ id: n.attr.id.replace(/\D/g, ''), name: n.attr.dname })), 5: [{ id: '51', name: 'Road Transport and Highways Division' }], 51: [{ id: '512', name: 'Roads and Highways Department' }] }, offices: { 512: {} } };
+    expect(whereOf({ list: { organization: 'Roads and Highways Department', procuring_entity: 'Unknown Office' }, detail: RHD_DETAIL }, cfg.appMode, known)).toMatchObject({ dept: '512', office: null, officeName: 'Unknown Office' });
   });
   it('candidates: same title first, then nearest the plan; dates only order', () => {
     const rec = { list: { package_description: 'Road One' }, detail: { expected_advertisement: '01-Oct-2026' } };
@@ -196,9 +243,10 @@ describe('an APP traced to its tenders (M15-T11, T12, T14)', () => {
     expect(run.log.at(-1).text).toMatch(/^Finished: 6 of 6 packages traced, from 2 APP IDs/);
   });
 
-  it('the decoy from another APP, published nearer the plan, is never taken: its title differs, and its notice would say so', async () => {
-    const { transport } = await lookupApps(['901']);
-    expect(transport.calls.filter((c) => c.kind === 'detail' && c.flowId === 'tender_info').map((c) => c.key)).not.toContain('2009');
+  it('the decoy from another APP, published on the planned day, is opened and refused: its notice names another APP', async () => {
+    const { pk, all } = await lookupApps(['901']);
+    expect(pk['P/1'].lk.tender.tried).toEqual(['2009', '2001']);
+    expect(all.filter((r) => r.kind === 'package').map((r) => r.lk.tender.records?.[0]?.key)).not.toContain('2009');
   });
 
   it('two packages with the same title: the notice tells them apart, and no notice is opened twice', async () => {
@@ -208,19 +256,33 @@ describe('an APP traced to its tenders (M15-T11, T12, T14)', () => {
     expect([pk['P/5'].lk.tender.records[0].key, pk['P/6'].lk.tender.records[0].key]).toEqual(['2005', '2006']);
   });
 
-  it('a package with no tender opens unrelated notices only on the first, narrowest search', async () => {
-    const { pk } = await lookupApps(['901']);
-    expect(pk['P/4'].lk.tender.tried).not.toContain('2009');
+  it('packages with the same facts share one search; every search has the organisation, the method and dates', async () => {
+    const { transport, pk } = await lookupApps(['901']);
+    const searches = transport.calls.filter((c) => c.kind === 'list' && c.flowId === 'tender_info');
+    expect(searches.filter((c) => c.fields.procMethod === METHOD.OTM && c.fields.pubDtFrm === '01/10/2026')).toHaveLength(1);
+    expect(searches.every((c) => c.fields.departmentId === '21' && c.fields.procMethod && c.fields.pubDtFrm && c.fields.pubDtTo)).toBe(true);
+    // P/4 has no tender: all four windows, then none.
+    expect(pk['P/4'].lk.tender).toMatchObject({ result: 'none', attempt: 3 });
   });
 
-  it('packages with the same facts share one search', async () => {
-    const { transport } = await lookupApps(['901']);
-    const searches = transport.calls.filter((c) => c.kind === 'list' && c.flowId === 'tender_info');
-    const otmFirst = searches.filter((c) => c.fields.procMethod === METHOD.OTM && c.fields.pubDtFrm);
-    expect(otmFirst).toHaveLength(1);
-    // P/4 has no tender: all three attempts, the last without the method.
-    expect(searches.filter((c) => !c.fields.pubDtFrm)).toHaveLength(1);
-    expect(searches.some((c) => !c.fields.procMethod)).toBe(true);
+  it('reading stops once a same-title tender is on the page; read on only if its notice says it is another package\'s', async () => {
+    const portal = scriptedPortal();
+    const many = { ...portal, list: async (run, page, size, fields, flowId) => portal.list(run, page, flowId === 'tender_info' ? 1 : size, fields, flowId) };
+    const { pk, transport } = await lookupApps(['901'], { transport: many });
+    expect(pk['P/1'].lk.tender.records[0].key).toBe('2001');
+    // 2001 is the only OSTETM tender in days 1-7: one page; the decoy's window had its own one page.
+    const p1 = transport.calls.filter((c) => c.kind === 'list' && c.flowId === 'tender_info' && c.fields.procMethod === METHOD.OSTETM);
+    expect(p1.map((c) => c.page)).toEqual([1, 1]);
+  });
+
+  it('another organisation (D87): its department and office lists are asked once, and its tender is found', async () => {
+    const { pk, transport, run } = await lookupApps(['902', '901']);
+    expect(pk['R/1'].lk.tender).toMatchObject({ result: 'found', how: 'title' });
+    expect(pk['R/1'].lk.tender.records[0].key).toBe('3001');
+    expect(transport.calls.filter((c) => c.kind === 'lookup').map((c) => `${c.source}:${JSON.stringify(c.params)}`)).toEqual(['departmentTree:{"id":"0"}', 'departmentTree:{"id":"5"}', 'departmentTree:{"id":"51"}', 'officeCombo:{"departmentId":"512"}']);
+    expect(transport.calls.filter((c) => c.kind === 'list' && c.flowId === 'tender_info' && c.fields.departmentId === '512').every((c) => c.fields.office === '7001')).toBe(true);
+    expect(run.log.some((e) => e.text === 'Package R/1: tender 3001 found.')).toBe(true);
+    expect(run.log.some((e) => e.text === 'Package P/4: no tender found.')).toBe(true);
   });
 
   it('the later stages search by the tender found; a package without one is not reached', async () => {

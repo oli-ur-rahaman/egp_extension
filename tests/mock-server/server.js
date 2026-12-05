@@ -115,7 +115,8 @@ function lookupWorld() {
   const appWorld = {
     app: APP_WORLD.app,
     pkgIds: APP_WORLD.packages.map((p) => p.pkgId),
-    appRows: APP_WORLD.packages.map((p) => swap(t3.html, [[t3.values.app_id, APP_WORLD.app], [t3.values.package_id, p.pkgId], [t3.values.package_no, p.no], [t3.values.package_description, p.title], [t3.values.procurement_method, p.method]])),
+    // D87: the organisation is a must; PWD's ID is known without asking the department list.
+    appRows: APP_WORLD.packages.map((p) => swap(t3.html, [[t3.values.organization, 'Public Works Department (PWD)'], [t3.values.app_id, APP_WORLD.app], [t3.values.package_id, p.pkgId], [t3.values.package_no, p.no], [t3.values.package_description, p.title], [t3.values.procurement_method, p.method]])),
     tenders: [...APP_WORLD.packages.filter((p) => p.tender).map((p) => tenderOf(p, APP_WORLD.app, p.no)), tenderOf(APP_WORLD.decoy, APP_WORLD.decoy.app, APP_WORLD.decoy.no)],
   };
   const ids = (w, i) => ({ pkg: `91${w.tender.slice(-4)}`, decoy: `92${w.tender.slice(-4)}`, contract: `93${w.tender.slice(-4)}${i}`, record: `94${w.tender.slice(-4)}${i}` });

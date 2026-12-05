@@ -52,10 +52,27 @@ function mergeLog(mine = [], theirs = [], since = 0) {
   return [...theirs, ...mine.filter((e) => e.at >= since && !seen.has(`${e.at}|${e.text}`))].sort((a, b) => a.at - b.at);
 }
 
-import { PLAN, applyDetail, applyList, applyPlan, applyTenderDetail, applyTenderList, nextPlanStep, nextStep, packageRows, retryTender, rowSummary, settle } from '../shared/lookup.js';
+import { PLAN, applyDetail, applyList, applyPlan, applySource, applyTenderDetail, applyTenderList, nextPlanStep, nextStep, packageRows, resultText, retryTender, rowSummary, settle, windowText } from '../shared/lookup.js';
 
 export class TabGone extends Error {}
 export class NetworkError extends Error {}
+
+/** A package as the run screen and log name it: its Package No. */
+function packageName(row, cfg) {
+  const m = cfg.appMode;
+  const no = m ? row.lk?.[m.appStage]?.records?.[0]?.list?.[m.packageNoKey] : null;
+  return `Package ${no ?? row.key}`;
+}
+
+/** What a package's step is doing, in the owner's words (insight 113). */
+function stepText(step, cfg) {
+  const windows = cfg.appMode?.attempts.length ?? 1;
+  const at = `search ${(step.attempt ?? 0) + 1} of ${windows} (${windowText(cfg.appMode?.attempts[step.attempt ?? 0])})`;
+  if (step.kind === 'source') return step.memo[0] === 'tree' ? "reading e-GP's department list" : "reading e-GP's office list";
+  if (step.kind === 'list') return `eTender ${at}, page ${step.page}`;
+  if (step.kind === 'detail') return `opening notice ${step.key}, ${at}`;
+  return 'next search';
+}
 
 /**
  * @param {{ store: any, transport: any, sleep: (ms: number) => Promise<void>, now?: () => number, pacing: any, random?: () => number, onChange?: (run: any) => void, onEnd?: (run: any) => void }} deps
@@ -371,14 +388,24 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         return;
       }
       const seen = (run.lookup.seen ??= {});
-      const step = nextStep(row, cfg, stageId, seen);
+      // D87: what the portal's department and office lists answered, kept for every package.
+      const memo = (run.lookup.memo ??= {});
+      const step = nextStep(row, cfg, stageId, seen, memo);
+      const stageNow = cfg.stages.find((x) => x.id === stageId);
       if (!step) {
         run.lookup.cursor = row.seq;
         run.lookup.steps = (run.lookup.steps ?? 0) + 1;
+        run.lookup.now = null;
         const result = row.lk?.[stageId]?.result;
         if (result) {
           const tally = (run.lookup.tally[stageId] ??= {});
           tally[result] = (tally[result] ?? 0) + 1;
+        }
+        // One line per package as its tender is settled, so the log moves package by package (insight 113).
+        if (stageNow?.byPackage) {
+          const s = row.lk?.[stageId] ?? {};
+          const said = s.result === 'found' ? `tender ${s.records?.[0]?.key} found` : resultText(stageId, s.result, s.why, true).replace(/^\w/, (c) => c.toLowerCase());
+          note(run, 'info', `${packageName(row, cfg)}: ${said}.`);
         }
         if (run.lookup.pass === cfg.order.length - 1) {
           run.lookup.done += 1;
@@ -392,10 +419,26 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         continue;
       }
       const byPackage = !!cfg.stages.find((x) => x.id === step.stage)?.byPackage;
+      // Insight 113: what this package is waiting on, for the run screen.
+      if (byPackage) run.lookup.now = { package: packageName(row, cfg), index: Math.max(1, (run.lookup.steps ?? 0) - run.lookup.total - (run.lookup.packages ?? 0) * (run.lookup.pass - 1) + 1), text: stepText(step, cfg) };
+      if (step.kind === 'source') {
+        // D87: one of the portal's own lists (departments, or a department's offices), asked once for all packages.
+        const answer = await timed(run, 'list', () => transport.lookup(run, step.source, step.params));
+        applySource(memo, step, answer);
+        return;
+      }
       if (step.kind === 'retry') {
         retryTender(row, step);
         await store.updateRow(run.id, row.key, { lk: row.lk });
         continue;
+      }
+      if (step.kind === 'list' && step.officeMissing) {
+        // D87: the office's name isn't in e-GP's list: searched by the organisation only. Said once per office.
+        const warned = (run.lookup.officesWarned ??= []);
+        if (!warned.includes(step.officeMissing)) {
+          warned.push(step.officeMissing);
+          note(run, 'warn', `The office "${step.officeMissing}" isn't in e-GP's office list for its organisation, so its packages are searched by the organisation only. Slower, still proved on the notice.`);
+        }
       }
       if (step.kind === 'list') {
         // A search several packages share is asked once: its answer is kept as a row of its own (M15 L2).

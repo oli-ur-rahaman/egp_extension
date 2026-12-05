@@ -262,7 +262,9 @@ function checkLookup(profile) {
       if (!appFlow.filters.find((/** @type {any} */ f) => f.id === mode.appFilter)?.requestField) problems.push(`lookup.appMode: appFilter "${mode.appFilter}" isn't a filter of the APP flow`);
       const appList = [mode.appIdKey, mode.packageNoKey, mode.methodKey, mode.rank.packageTitle, mode.department?.list, mode.office?.list, ...mode.facts.map((/** @type {any} */ f) => f.list)].filter(Boolean);
       for (const key of appList) if (!listKeys(appFlow).includes(key)) problems.push(`lookup.appMode: "${key}" isn't a list key of the APP flow`);
-      const appDetail = [mode.dates.around, mode.dates.year, ...mode.facts.map((/** @type {any} */ f) => f.detail)].filter(Boolean);
+      const appDetail = [mode.dates.around, mode.dates.year, ...(mode.department?.path ?? []), ...mode.facts.map((/** @type {any} */ f) => f.detail)].filter(Boolean);
+      for (const part of [mode.department, mode.office]) if (part?.source && !profile.sharedSources?.[part.source]) problems.push(`lookup.appMode: source "${part.source}" doesn't exist`);
+      for (const fact of mode.facts) if (!fact.values === !('filled' in fact)) problems.push(`lookup.appMode: the fact for "${fact.requestField}" needs either values or filled/empty`);
       for (const key of appDetail) if (!detailIds(appFlow).includes(key)) problems.push(`lookup.appMode: "${key}" isn't a detail field of the APP flow`);
       for (const key of [mode.rank.title, mode.rank.published]) if (!listKeys(tenderFlow).includes(key)) problems.push(`lookup.appMode: "${key}" isn't a list key of the tender flow`);
       for (const key of [mode.proof.appId, mode.proof.package]) if (!detailIds(tenderFlow).includes(key)) problems.push(`lookup.appMode: "${key}" isn't a detail field of the tender flow`);

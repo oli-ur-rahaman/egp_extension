@@ -198,6 +198,8 @@ const transport = {
   report: (run, office) => askForRun(run, { type: MSG.AGENT_REPORT, fields: { ...run.fields, ...(office.fields ?? { [run.loop.field]: office.value, [run.loop.mirror]: office.text }) } }),
   /** @param {any} run */
   session: (run) => askForRun(run, { type: MSG.AGENT_SESSION }),
+  /** D87: one of the portal's own lists (departments, offices), for the APP mode's searches. @param {any} run @param {string} sourceId @param {any} params */
+  lookup: (run, sourceId, params) => askForRun(run, { type: MSG.AGENT_LOOKUP, sourceId, params }),
 };
 
 /** @param {any} run */

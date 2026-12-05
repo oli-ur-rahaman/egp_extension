@@ -179,12 +179,12 @@ export function skipReason(row, cfg, stage) {
  * The next thing to do for one ID: a search page, a detail page, or 'settle' (record a stage's result; no request).
  * Null when every stage is done, or, given `only`, when that stage is done.
  */
-export function nextStep(row, cfg, only, seen = {}) {
+export function nextStep(row, cfg, only, seen = {}, memo = {}) {
   for (const id of only ? [only] : cfg.order) {
     if (id === PLAN) continue;
     const stage = stageOf(cfg, id);
     if (stage.byPackage) {
-      const step = nextTenderStep(row, cfg, stage, seen);
+      const step = nextTenderStep(row, cfg, stage, seen, memo);
       if (step) return step;
       continue;
     }
@@ -422,28 +422,99 @@ function plannedDay(rec, m) {
   return year ? Date.UTC(Number(year[1]), 6, 1) : NaN;
 }
 
+/** A name as the portal's lists and pages give it, compared loosely: case, spacing, punctuation and a trailing "(PWD)" aside. */
+const nameKey = (v) => norm(v).replace(/\s*\([^)]*\)\s*$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** The options of an office list, as the portal answers it: value and name. */
+export function parseOptions(html) {
+  const out = [];
+  const decode = (t) => t.replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ');
+  for (const m of String(html ?? '').matchAll(/<option[^>]*value\s*=\s*["']?([^"'\s>]*)["']?[^>]*>([^<]*)/gi)) {
+    const value = m[1].trim();
+    if (value && value !== '0') out.push({ value, text: decode(m[2]).replace(/\s+/g, ' ').trim() });
+  }
+  return out;
+}
+
+/** What one of the portal's lists answered, kept for every package that needs it (D87). */
+export function applySource(memo, step, answer) {
+  const [kind, key] = step.memo;
+  if (kind === 'tree') {
+    const nodes = Array.isArray(answer) ? answer : [];
+    (memo.tree ??= {})[key] = nodes.map((n) => ({ id: digits(n.attr?.id), name: n.attr?.dname ?? n.data ?? '' }));
+  } else {
+    (memo.offices ??= {})[key] = Object.fromEntries(parseOptions(answer).map((o) => [nameKey(o.text), o.value]));
+  }
+  return memo;
+}
+
 /**
- * Insight 112: the eTender search for one package, every exact fact as a filter. Null when this attempt can't be made
- * (it needs a date the package page didn't give).
+ * D87: where a package's tender is searched: its organisation's ID, mandatory, and its office's ID when the name matches.
+ * Both come from the portal's own lists (`memo`, filled as they are asked); PWD's are known without asking.
+ * @returns {{ need: any } | { dept: string | null, office: string | null, officeName: string }}
  */
-export function tenderSearch(row, cfg, attemptIndex) {
+export function whereOf(rec, m, memo = {}) {
+  const org = rec.list?.[m.department.list] ?? '';
+  const officeName = rec.list?.[m.office?.list] ?? '';
+  const known = Object.entries(m.department.known ?? {}).find(([name]) => nameKey(org).startsWith(nameKey(name)));
+  let dept = known?.[1] ?? null;
+  if (!dept && m.department.source) {
+    // Down the department list by the package page's names: Ministry, then Division, then Organization; a level not
+    // named on the page, or named like its parent, is passed over.
+    const names = [...(m.department.path ?? []).map((k) => rec.detail?.[k]), org].filter((x) => nameKey(x));
+    const target = nameKey(rec.detail?.[m.department.path?.at(-1)] || org);
+    let parent = '0';
+    let found = null;
+    for (const name of names) {
+      const children = memo.tree?.[parent];
+      if (!children) return { need: { source: m.department.source, params: { id: parent }, memo: ['tree', parent] } };
+      const hit = children.find((c) => nameKey(c.name) === nameKey(name));
+      if (!hit) continue;
+      found = hit;
+      parent = hit.id;
+      if (nameKey(hit.name) === target) break;
+    }
+    dept = found && (nameKey(found.name) === target || nameKey(found.name) === nameKey(org)) ? found.id : null;
+  }
+  if (!dept) return { dept: null, office: null, officeName };
+  let office = null;
+  if (m.office && nameKey(officeName)) {
+    const shipped = known ? Object.entries(m.offices).find(([name]) => nameKey(name) === nameKey(officeName))?.[1] : null;
+    if (shipped) office = shipped;
+    else if (m.office.source) {
+      const list = memo.offices?.[dept];
+      if (!list) return { need: { source: m.office.source, params: { departmentId: dept }, memo: ['offices', dept] } };
+      office = list[nameKey(officeName)] ?? null;
+    }
+  }
+  return { dept, office, officeName };
+}
+
+/** A fact's value for the search: from its list of names, or, for a filled/empty fact, whether the field has anything. */
+function factValue(fact, rec) {
+  const raw = fact.list ? rec.list?.[fact.list] : rec.detail?.[fact.detail];
+  if (fact.values) return Object.entries(fact.values).find(([name]) => norm(name) === norm(raw))?.[1] ?? null;
+  return norm(raw) ? fact.filled : fact.empty;
+}
+
+/**
+ * Insight 112, D87: the eTender search for one package, every exact fact as a filter, in one date window after the
+ * planned day. Null when this window can't be searched (no date, or not reached yet).
+ */
+export function tenderSearch(row, cfg, attemptIndex, memo = {}) {
   const m = cfg.appMode;
   const rec = packageRecord(row, m);
   const attempt = m.attempts[attemptIndex];
   const fields = { ...cfg.base[m.tenderFlow] };
-  if (m.department) {
-    const organization = norm(rec.list?.[m.department.list]);
-    const known = Object.entries(m.department.known).find(([name]) => organization.startsWith(norm(name)));
-    if (known) {
-      fields[m.department.requestField] = known[1];
-      const office = m.office && m.offices[norm(rec.list?.[m.office.list])];
-      if (office) fields[m.office.requestField] = office;
-    }
+  const where = whereOf(rec, m, memo);
+  if (!('need' in where) && where.dept) {
+    fields[m.department.requestField] = where.dept;
+    if (where.office) fields[m.office.requestField] = where.office;
   }
   for (const fact of m.facts) {
-    if (attempt.drop?.includes(fact.requestField)) continue;
-    const raw = norm(fact.list ? rec.list?.[fact.list] : rec.detail?.[fact.detail]);
-    const value = Object.entries(fact.values).find(([name]) => norm(name) === raw)?.[1];
+    // A fact switched off waits for the portal to be fixed (E1 for Framework Agreement).
+    if (fact.off || attempt.drop?.includes(fact.requestField)) continue;
+    const value = factValue(fact, rec);
     if (value) fields[fact.requestField] = value;
   }
   if (attempt.days) {
@@ -475,8 +546,18 @@ export function rankCandidates(candidates, rec, m) {
 /** A notice already opened for another package can be passed over when it names a different App ID or package. */
 const mayBe = (known, row, rec, m) => !known || (known.app === digits(row.appId) && packageMatches(rec.list?.[m.packageNoKey], known.pkg));
 
-/** The Tender stage of a package: search, open the best candidates' notices, widen if none is its tender. */
-function nextTenderStep(row, cfg, stage, seen) {
+/** The words for one date window, for the run screen. */
+export function windowText(attempt) {
+  if (!attempt?.days) return 'any date';
+  const [a, b] = attempt.days;
+  return a === 0 && b === 0 ? 'the planned day' : `days ${a}–${b} after the planned day`;
+}
+
+/**
+ * The Tender stage of a package: find its organisation and office, search each date window, open the best candidates'
+ * notices, until one names the package (D87).
+ */
+function nextTenderStep(row, cfg, stage, seen, memo) {
   const m = cfg.appMode;
   const s = row.lk?.[stage.id] ?? {};
   if (s.done) return null;
@@ -485,35 +566,46 @@ function nextTenderStep(row, cfg, stage, seen) {
   const method = String(rec.list?.[m.methodKey] ?? '').trim();
   if (m.leftOut.some((x) => norm(x) === norm(method))) return { stage: stage.id, kind: 'settle', result: 'leftOut', why: `${method}, needs login` };
   if (s.records?.some((r) => r.outcome === 'ok')) return { stage: stage.id, kind: 'settle' };
+  const where = whereOf(rec, m, memo);
+  if ('need' in where) return { stage: stage.id, kind: 'source', ...where.need };
+  // D87: the organisation is a must; without it the search would be the whole country (insight 113).
+  if (!where.dept) return { stage: stage.id, kind: 'settle', result: 'leftOut', why: `organisation not found in e-GP's list` };
   const attempt = s.attempt ?? 0;
   const last = attempt + 1 >= m.attempts.length;
-  if (!s.listDone) {
-    const fields = tenderSearch(row, cfg, attempt);
-    if (!fields) return last ? { stage: stage.id, kind: 'settle' } : { stage: stage.id, kind: 'retry' };
-    return { stage: stage.id, kind: 'list', flowId: stage.flowId, page: (s.page ?? 0) + 1, fields, share: true };
-  }
+  const page = (s.page ?? 0) + 1;
+  const list = () => {
+    const fields = tenderSearch(row, cfg, attempt, memo);
+    if (!fields) return null;
+    return { stage: stage.id, kind: 'list', flowId: stage.flowId, page, fields, share: true, attempt, officeMissing: where.office ? null : where.officeName };
+  };
+  if (!s.listDone) return list() ?? (last ? { stage: stage.id, kind: 'settle' } : { stage: stage.id, kind: 'retry' });
   if ((s.opened ?? 0) < m.maxNotices) {
     const tried = s.tried ?? [];
-    // A wider search's candidates are opened only when their title resembles the package's: it holds many tenders.
     const titleOnly = !!m.attempts[attempt].titleOnly;
     const next = (s.candidates ?? []).find((c) => !tried.includes(c.key) && (!titleOnly || c.title < 2) && mayBe(seen[c.key], row, rec, m));
-    if (next) return { stage: stage.id, kind: 'detail', flowId: stage.flowId, key: next.key, open: next.open };
+    if (next) return { stage: stage.id, kind: 'detail', flowId: stage.flowId, key: next.key, open: next.open, attempt };
   }
+  // Pages were left unread because a same-title tender came first; it wasn't this package's, so read on.
+  if (s.early) return list() ?? (last ? { stage: stage.id, kind: 'settle' } : { stage: stage.id, kind: 'retry' });
   return last ? { stage: stage.id, kind: 'settle' } : { stage: stage.id, kind: 'retry' };
 }
 
-/** The next attempt: a wider search. Notices already opened aren't opened again. */
+/** The next date window. Notices already opened aren't opened again. */
 export function retryTender(row, step) {
   const s = (row.lk[step.stage] ??= {});
   s.attempt = (s.attempt ?? 0) + 1;
   s.page = 0;
   s.opened = 0;
   s.listDone = false;
+  s.early = false;
   s.candidates = [];
   return row;
 }
 
-/** One page of the eTender search for a package: its candidates, best first, at most keepCandidates. */
+/**
+ * One page of the eTender search for a package: its candidates, best first, at most keepCandidates. Reading stops as
+ * soon as an unopened same-title tender is among them; its notice is opened first (D87).
+ */
 export function applyTenderList(row, step, answer, cfg) {
   const m = cfg.appMode;
   const s = (row.lk[step.stage] ??= {});
@@ -522,7 +614,10 @@ export function applyTenderList(row, step, answer, cfg) {
   for (const r of answer.empty ? [] : answer.rows ?? []) if (!all.some((c) => c.key === r.key)) all.push({ key: r.key, list: r.values, open: r.open });
   s.candidates = rankCandidates(all, packageRecord(row, m), m).slice(0, m.keepCandidates);
   s.totalPages = answer.empty ? 0 : answer.totalPages ?? 1;
-  s.listDone = !!answer.empty || step.page >= s.totalPages || step.page >= cfg.maxPages;
+  const complete = !!answer.empty || step.page >= s.totalPages || step.page >= cfg.maxPages;
+  const fresh = s.candidates.some((c) => c.title === 0 && !(s.tried ?? []).includes(c.key));
+  s.early = !complete && fresh;
+  s.listDone = complete || fresh;
   return row;
 }
 
