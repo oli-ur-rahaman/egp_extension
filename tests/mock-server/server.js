@@ -185,7 +185,8 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
   /** M15 L2: the APP world's answers: the APP's packages, a search by method, and its tenders' contracts. */
   function appWorldList(flowId, form, value) {
     const shown = appWorld.tenders.filter((t) => !(t.ltm && !state.loggedIn));
-    if (flowId === 'app_info') return value === appWorld.app ? worldPage(flowId, appWorld.appRows) : null;
+    // M15-T16: with appWorldSearch on, an APP page search (no APP ID), as for a project, lists the APP world's packages.
+    if (flowId === 'app_info') return value === appWorld.app || (!value && state.appWorldSearch) ? worldPage(flowId, appWorld.appRows) : null;
     if (flowId === 'tender_info' && !value) {
       // Only the method is simulated of the search's facts; enough to tell the packages apart.
       // Only a search for one method (not 0, all) with a date window is a package's; a Flow 2 run's own get the ordinary rows.
@@ -264,7 +265,7 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
     const url = new URL(req.url, 'http://mock');
     const form = new URLSearchParams(body);
     const faults = state.faults;
-    state.requests.push({ method: req.method, path: url.pathname, at: Date.now() });
+    state.requests.push({ method: req.method, path: url.pathname, at: Date.now(), fields: Object.fromEntries(form) });
 
     if (faults.drop) return req.socket.destroy();
     if (faults.blockAfter !== undefined && state.requests.length > faults.blockAfter) return htmlOf(res, 200, BLOCK_PAGE);
@@ -333,6 +334,8 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
     setFaults(faults) { state.faults = faults; },
     /** @param {boolean} value */
     setLoggedIn(value) { state.loggedIn = value; },
+    /** M15-T16: an APP page search answers with the APP world's packages, as a project's would. @param {boolean} value */
+    useAppWorldSearch(value) { state.appWorldSearch = value; },
     /** Row IDs held for a flow, so a test can check for losses. */
     rowIds: (flowId) => data[flowId].rows.map((r) => r.id),
     /** Row IDs that belong to an office. */

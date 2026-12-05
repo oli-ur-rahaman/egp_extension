@@ -495,9 +495,11 @@ test('the run goes on while the user moves about, and the panel comes back to it
   } finally { await t.close(); }
 });
 
-test('Project > APP > Tender (M15-T16): an APP page search, traced to tenders in one run and one file', async () => {
+test('Project > APP > Tender (M15-T16, D87): an APP page search, each package traced to its tender in one run and one file', async () => {
   const t = await setup({ rows: 6 });
   try {
+    // The APP page search answers with one APP's three packages, as a project's search would.
+    t.portal.useAppWorldSearch(true);
     await t.open('app_info');
     await chooseDepartment(t);
     const year = t.panel.locator('#f-financial_year');
@@ -506,20 +508,34 @@ test('Project > APP > Tender (M15-T16): an APP page search, traced to tenders in
       await t.panel.locator('#f-financial_year-list li').nth(1).click();
     });
     await t.panel.locator('#start').click();
-    await expect(t.panel.locator('#plan-count')).toHaveText('6 rows');
+    await expect(t.panel.locator('#plan-count')).toHaveText('3 rows');
     await t.panel.locator('#plan-trace').click();
     await expect(t.panel.locator('#lookup-from')).toBeVisible();
-    await expect(t.panel.locator('#lookup-count')).toHaveText('6 packages, as the portal counts them now.');
+    await expect(t.panel.locator('#lookup-count')).toHaveText('3 packages, as the portal counts them now.');
     await expect(t.panel.locator('#lookup-mode')).toHaveCount(0);
+    await expect(t.panel.locator('#sheet')).toContainText('LTM and RFQ packages will be left out');
+    await t.panel.locator('input[data-stage="contract"]').check();
     await t.panel.locator('#lookup-start').click();
     await expect(state(t)).toHaveText('Finished', { timeout: 60000 });
     await expect(t.panel.locator('#flow-name')).toHaveText('Project > APP > Tender');
-    await expect(t.panel.locator('#run-numbers')).toContainText('6 of 6');
+    await expect(t.panel.locator('#run-numbers')).toContainText('3 of 3');
     const file = await downloaded(t);
-    expect(file.data).toHaveLength(6);
-    expect(file.data.every((r) => String(r['APP ID'] ?? '').length > 0 && r['Tender: result'])).toBe(true);
+    const rows = Object.fromEntries(file.data.map((r) => [r['APP: Package No'], r]));
+    expect(file.data.map((r) => String(r['APP ID']))).toEqual(['8200001', '8200001', '8200001']);
+    // Found through the chain, proved on the notice; the LTM one left out logged out (D86); one not tendered yet.
+    expect([rows['AP/2026/001']['Tender: result'], String(rows['AP/2026/001']['Tender: Tender/Proposal ID']), rows['AP/2026/001']['Tender: how found'], rows['AP/2026/001']['Contract: result']]).toEqual(['Found', '7200001', 'Same title, confirmed on the notice', 'Found']);
+    expect(rows['AP/2026/002']['Tender: result']).toBe('Left out: LTM, needs login');
+    expect(rows['AP/2026/003']['Tender: result']).toBe('No tender found');
+    expect(file.data.map((r) => String(r['Tender: Tender/Proposal ID'] ?? ''))).not.toContain('7200009');
     const about = XLSX.utils.sheet_to_json(file.book.Sheets['About this grab'], { header: 1 }).map((r) => r.join(' | ')).join(' || ');
     expect(about).toContain('From the APP search');
+    expect(about).toContain('Packages traced | 3 of 3');
+    // D87: every eTender search carried the organisation, the method and a date window after the planned day.
+    const searches = t.portal.state.requests.filter((r) => r.path === profile.flows.tender_info.list.request.url);
+    expect(searches.length).toBeGreaterThan(0);
+    expect(searches.every((r) => r.fields.departmentId === '21' && r.fields.procMethod && r.fields.procMethod !== '0' && r.fields.pubDtFrm && r.fields.pubDtTo)).toBe(true);
+    // The Now line is gone once finished; the log has a line per package.
+    await expect(t.panel.locator('#run-numbers')).not.toContainText('Now');
   } finally { await t.close(); }
 });
 

@@ -157,6 +157,10 @@ test('APP IDs, logged out: each package traced to its tender and proved on the n
     expect(two['Tender: result']).toBe('Left out: LTM, needs login');
     expect([three['Tender: result'], three['Contract: result']]).toEqual(['No tender found', 'Not reached']);
     expect(none['APP: result']).toBe('Not found');
+    // D87: every eTender search carried the organisation, the method and a date window after the planned day.
+    const searches = t.portal.state.requests.filter((r) => r.path === profile.flows.tender_info.list.request.url);
+    expect(searches.length).toBeGreaterThan(0);
+    expect(searches.every((r) => r.fields.departmentId === '21' && r.fields.procMethod && r.fields.procMethod !== '0' && r.fields.pubDtFrm && r.fields.pubDtTo)).toBe(true);
     // The LTM package was never searched for; the other APP's tender was never taken.
     expect(file.data.map((r) => String(r['Tender: Tender/Proposal ID'] ?? ''))).not.toContain('7200009');
     const about = file.about.map((r) => r.join(' | ')).join('\n');
