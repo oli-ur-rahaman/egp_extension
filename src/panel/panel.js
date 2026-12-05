@@ -273,10 +273,13 @@ const on = {
 // --- Lookup by ID (M15)
 
 const LOOKUP_KEY = 'lookup:choice';
-const lookupName = (/** @type {any} */ profile, /** @type {any} */ run) => `Lookup by ${run?.lookup?.cfg.mode === 'app' ? profile.lookup.appMode.input.name : profile.lookup.input.name}`;
+const lookupName = (/** @type {any} */ profile, /** @type {any} */ run) => (run?.lookup?.from ? 'Project > APP > Tender' : `Lookup by ${run?.lookup?.cfg.mode === 'app' ? profile.lookup.appMode.input.name : profile.lookup.input.name}`);
 
 /** Opens the lookup screen. Works from any e-GP page; the login state is asked of the portal (insight 64). */
-async function openLookup() {
+/**
+ * @param {any} [from] M15-T16: an APP page search whose packages are traced (Project > APP > Tender), in place of pasted IDs.
+ */
+async function openLookup(from = null) {
   setStatus('pending', 'Checking the login…');
   try {
     const state = /** @type {any} */ (await ask(MSG.LOOKUP_STATE));
@@ -288,6 +291,7 @@ async function openLookup() {
       profile,
       loggedIn: state.loggedIn,
       remembered,
+      from,
       onClose: closeSheet,
       onStart: async (/** @type {any} */ choice) => {
         await chrome.storage.local.set({ [LOOKUP_KEY]: { ticked: choice.ticked, chosen: choice.chosen, mode: choice.mode } });
@@ -426,12 +430,15 @@ async function startPlan(values, result) {
     const key = `fields:${current.flowId}`;
     const remembered = /** @type {string[]} */ ((await chrome.storage.local.get(key))[key] ?? []);
     const limit = result.exemptionUsed ? result.maxRows : null;
+    const lookup = (await loadProfile()).lookup;
+    const appFlow = lookup?.appMode ? lookup.stages.find((/** @type {any} */ s) => s.id === lookup.appMode.appStage)?.flow ?? null : null;
     sheetEl.replaceChildren(buildPlanSheet({
       flow: current.flow,
       plan,
       remembered,
       limit,
       onClose: closeSheet,
+      onTrace: current.flowId === appFlow ? () => openLookup(traceFrom(plan)) : null,
       onStart: async (/** @type {string[]} */ clusters, /** @type {string[]} */ chosen, /** @type {any} */ choice) => {
         await chrome.storage.local.set({ [key]: chosen });
         try {
@@ -448,6 +455,16 @@ async function startPlan(values, result) {
   } catch (err) {
     showError(err);
   }
+}
+
+/** M15-T16: the APP page search as Lookup's input: one search, or one per office when several were picked (D66). */
+function traceFrom(/** @type {any} */ plan) {
+  // Only the filters set: a dash or All says nothing about the search.
+  const text = plan.shown.filter((/** @type {any} */ s) => s.value && s.value !== '-' && !/^All\b/.test(s.value)).map((/** @type {any} */ s) => `${s.label}: ${s.value}`).join('; ') || 'all packages';
+  const searches = plan.searches
+    ? plan.searches.map((/** @type {any} */ s, /** @type {number} */ i) => ({ key: `search-${i + 1}`, fields: { ...plan.fields, ...s.fields }, label: s.labels.office }))
+    : [{ key: 'search', fields: plan.fields, label: text }];
+  return { searches, text, rows: plan.rows ?? 0 };
 }
 
 function closeSheet() {

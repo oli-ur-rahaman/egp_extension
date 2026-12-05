@@ -20,7 +20,7 @@ function fold(label, body) {
 
 /**
  * M15 L2: the sheet in either mode, Tender IDs or APP IDs; switching redraws it. The ticks carry over.
- * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[], mode?: string } | null, onStart: (choice: any) => void, onClose: () => void }} input
+ * @param {{ profile: any, loggedIn: boolean, remembered: { ticked?: string[], chosen?: string[], mode?: string } | null, from?: any, onStart: (choice: any) => void, onClose: () => void }} input
  */
 export function buildLookupSheet(input) {
   const holder = h('div', { style: 'display:contents' });
@@ -29,10 +29,11 @@ export function buildLookupSheet(input) {
   return holder;
 }
 
-function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode }) {
+function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, from = null }) {
   const section = profile.lookup;
   const pacing = profile.pageStates.pacing;
-  const app = section.appMode && remembered?.mode === 'app' ? section.appMode : null;
+  // M15-T16: from an APP page search (Project > APP > Tender), the packages are that search's; always APP mode.
+  const app = section.appMode && (from || remembered?.mode === 'app') ? section.appMode : null;
   const mode = app ? 'app' : 'tender';
   const words = app ? app.input : section.input;
   /** APP mode: the APP and Tender stages always run, so they're shown ticked and fixed. */
@@ -64,9 +65,9 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode })
   const shows = [];
 
   function refresh() {
-    parsed = parseIds(input.value, words.pattern);
+    parsed = from ? { ids: from.searches.map((x) => x.key), repeats: 0, bad: [] } : parseIds(input.value, words.pattern);
     const count = parsed.ids.length;
-    countLine.textContent = count === 0 ? `No ${words.plural} yet.` : `${n(count)} ${count === 1 ? words.name : words.plural}${parsed.repeats ? `; ${n(parsed.repeats)} ${parsed.repeats === 1 ? 'repeat' : 'repeats'} left out` : ''}.`;
+    countLine.textContent = from ? `${n(from.rows)} ${from.rows === 1 ? 'package' : 'packages'}, as the portal counts them now.` : count === 0 ? `No ${words.plural} yet.` : `${n(count)} ${count === 1 ? words.name : words.plural}${parsed.repeats ? `; ${n(parsed.repeats)} ${parsed.repeats === 1 ? 'repeat' : 'repeats'} left out` : ''}.`;
     badLine.hidden = !parsed.bad.length;
     badLine.textContent = parsed.bad.length ? `Not ${words.plural}, left out: ${parsed.bad.slice(0, 8).join(', ')}${parsed.bad.length > 8 ? ` and ${n(parsed.bad.length - 8)} more` : ''}.` : '';
     for (const show of shows) show();
@@ -76,7 +77,14 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode })
 
     reasons.replaceChildren(...why.map((r) => h('li', {}, r)));
     reasons.hidden = !why.length;
-    if (count && cfg.stages.length && app) {
+    if (from && cfg.stages.length) {
+      const time = estimateLookupApp({ pacing, cfg, packages: Math.max(1, from.rows) });
+      box.replaceChildren(
+        h('b', {}, time.text),
+        h('span', { class: 'parts' }, `First the package list, then for each package: ${cfg.order.slice(1).map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}, stage by stage.`));
+      mustAgree = time.level === 'unrealistic';
+      agreeWords.textContent = `I understand this will take ${time.text.replace(/^About /, 'about ')}. Tick to start.`;
+    } else if (count && cfg.stages.length && app) {
       // The packages are known only once each APP is read, so the time is given per 10 packages (M15 L2).
       const time = estimateLookupApp({ pacing, cfg });
       box.replaceChildren(
@@ -190,24 +198,27 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode })
       return;
     }
     go.disabled = true;
-    onStart({ mode, ids: parsed.ids, repeats: parsed.repeats, bad: parsed.bad, ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });
+    onStart({ mode, from, ids: parsed.ids, repeats: parsed.repeats, bad: parsed.bad, ticked: section.stages.map((s) => s.id).filter((id) => ticked.has(id)), chosen: [...chosen] });
   });
 
   const sheet = h('div', { class: 'sheet', style: 'display:contents', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Lookup by ID' },
     h('header', { class: 'sheet-head' },
-      h('h2', {}, 'Lookup by ID'),
+      h('h2', {}, from ? 'Trace to tenders' : 'Lookup by ID'),
       h('button', { id: 'lookup-close', type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: onClose }, icon('close'))),
     h('div', { class: 'plan-body' },
-      modeSwitch,
-      h('p', { class: 'plan-sub' }, app
+      !from && modeSwitch,
+      h('p', { class: 'plan-sub' }, from
+        ? `Project > APP > Tender: every package of your APP page search is traced to its tender, contract and experience record. One row per package in the file.`
+        : app
         ? `Give APP IDs: each APP's packages are listed, and each package is traced to its tender, contract and experience record. One row per package in the file.`
         : `Follow ${words.plural} you already have through their APP, notice, contract and experience record. One row per ${words.name} in the file.`),
       h('div', { class: 'meta' }, h('span', { id: 'lookup-login', class: loggedIn ? 'chip on' : 'chip' }, loggedIn ? 'Logged in' : 'Logged out')),
       // D86: logged out, LTM and RFQ tenders are hidden, so APP mode leaves those packages out rather than search for them.
       !loggedIn && app && banner('warn', `LTM and RFQ tenders aren't listed when logged out, so packages with those methods are left out. The file says so for each, for example "Left out: LTM, needs login". Log in to e-GP in this tab to include them.`, 'LTM and RFQ packages will be left out'),
       !loggedIn && !app && banner('warn', `LTM tenders aren't listed and their notices don't open when logged out, so their Tender and APP stages come back empty. Their contracts and experience records are still found. Log in to e-GP in this tab for the full picture.`, 'Some tenders will be missing'),
-      h('h3', { class: 'plan-h' }, words.plural),
-      input, countLine, badLine,
+      h('h3', { class: 'plan-h' }, from ? 'Your APP search' : words.plural),
+      from ? h('p', { id: 'lookup-from', class: 'plan-sub' }, from.text) : input,
+      countLine, badLine,
       h('h3', { class: 'plan-h' }, 'Stages'),
       h('p', { class: 'hint' }, app
         ? 'Run stage by stage: every APP\'s list first, then APP, Tender, Contract and Experience for every package. A ticked stage takes all its fields; open it to untick what you don\'t need. Its search row is always kept.'

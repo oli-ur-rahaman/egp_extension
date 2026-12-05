@@ -11,7 +11,7 @@ import { banner } from './view.js';
 const n = (value) => (value ?? 0).toLocaleString('en-US');
 
 /** D25, D27, D32: the real size, what to collect, how long it will take. Nothing is ticked until the user chooses, unless they chose it last time. */
-export function buildPlanSheet({ flow, plan, remembered, limit, onStart, onClose }) {
+export function buildPlanSheet({ flow, plan, remembered, limit, onStart, onClose, onTrace = /** @type {(() => any) | null} */ (null) }) {
   const known = new Set(flow.detail?.fields.map((f) => f.id));
   const ticked = new Set(remembered.filter((id) => known.has(id)));
   const detail = flow.detail;
@@ -139,6 +139,10 @@ export function buildPlanSheet({ flow, plan, remembered, limit, onStart, onClose
         h('p', { class: 'plan-sub' }, `${n(plan.searches.length)} offices, searched one at a time. The e-GP page itself keeps showing its own search; these are what the tool collects:`),
         h('ul', {}, ...plan.searches.map((s) => h('li', { 'data-office': s.key }, h('span', {}, s.labels.office), h('b', {}, `${s.pages > 1 ? 'about ' : ''}${n(s.rows)} rows`))))),
       !report && !plan.searches && h('p', { class: 'plan-sub' }, empty ? 'The portal has no records for these filters.' : `${n(plan.totalPages)} list ${plan.totalPages === 1 ? 'page' : 'pages'} at ${plan.size} rows each, as the portal counts them right now.`),
+      // M15-T16: Project > APP > Tender. This search's packages go on to their tenders instead of a plain list.
+      onTrace && !empty && !tooBig && h('div', { class: 'trace-offer', id: 'plan-trace-offer' },
+        h('p', { class: 'plan-sub' }, 'Project > APP > Tender: follow each of these packages to its tender, contract and experience record, in one file.'),
+        h('button', { id: 'plan-trace', type: 'button', class: 'btn wide', onclick: () => onTrace() }, 'Trace each package to its tender')),
       tooBig && banner('bad', `A search by this kind of filter can't go over ${n(limit)} rows. Add Department and a date window to narrow it.`, 'Too many rows'),
       detail && h('h3', { class: 'plan-h' }, 'Detail-page data to collect'),
       detail && h('p', { class: 'hint' }, "Open a group to pick its fields. One page holds them all, so ticking more doesn't take longer. Only what you tick goes in the file."),
@@ -197,10 +201,11 @@ export function renderRun(run, actions, flowName) {
       // M15 L2: first each APP's list, then each package stage by stage. Rows aren't numbered by package, so steps count.
       const steps = run.lookup.steps ?? 0;
       const packages = run.lookup.packages ?? 0;
-      if (going && pass === 0) numbers.push(['Stage now', `Reading the APP lists: ${n(Math.min(steps, total))} of ${n(total)} ${cfg.inputPlural}`]);
+      const input = run.lookup.from ? (total === 1 ? 'APP search' : 'APP searches') : cfg.inputPlural;
+      if (going && pass === 0) numbers.push(['Stage now', `Reading the APP lists: ${n(Math.min(steps, total))} of ${n(total)} ${input}`]);
       else if (going && now) numbers.push(['Stage now', `${now.name}, ${pass + 1} of ${cfg.order.length}: ${n(Math.max(0, steps - total - packages * (pass - 1)))} of ${n(packages)} packages done`]);
       const plan = tally.plan ?? {};
-      numbers.push([cfg.inputPlural, `${n((plan.found ?? 0) + (plan.none ?? 0))} of ${n(total)} read${plan.found ? ` · ${n(plan.found)} with packages` : ''}${plan.none ? ` · ${n(plan.none)} not found` : ''}`]);
+      numbers.push([run.lookup.from ? 'APP search' : cfg.inputPlural, `${n((plan.found ?? 0) + (plan.none ?? 0))} of ${n(total)} read${plan.found ? ` · ${n(plan.found)} with packages` : ''}${plan.none ? ` · ${n(plan.none)} not found` : ''}`]);
       if (pass > 0) numbers.push(['Packages through every stage', `${n(done)} of ${n(packages)}`]);
     } else {
       if (going && now) numbers.push(['Stage now', `${now.name}, ${pass + 1} of ${cfg.order.length}: ${n((run.lookup.cursor ?? -1) + 1)} of ${n(total)} done`]);

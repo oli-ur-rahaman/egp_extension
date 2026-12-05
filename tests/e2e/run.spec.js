@@ -495,6 +495,34 @@ test('the run goes on while the user moves about, and the panel comes back to it
   } finally { await t.close(); }
 });
 
+test('Project > APP > Tender (M15-T16): an APP page search, traced to tenders in one run and one file', async () => {
+  const t = await setup({ rows: 6 });
+  try {
+    await t.open('app_info');
+    await chooseDepartment(t);
+    const year = t.panel.locator('#f-financial_year');
+    await year.selectOption({ index: 1 }).catch(async () => {
+      await year.click();
+      await t.panel.locator('#f-financial_year-list li').nth(1).click();
+    });
+    await t.panel.locator('#start').click();
+    await expect(t.panel.locator('#plan-count')).toHaveText('6 rows');
+    await t.panel.locator('#plan-trace').click();
+    await expect(t.panel.locator('#lookup-from')).toBeVisible();
+    await expect(t.panel.locator('#lookup-count')).toHaveText('6 packages, as the portal counts them now.');
+    await expect(t.panel.locator('#lookup-mode')).toHaveCount(0);
+    await t.panel.locator('#lookup-start').click();
+    await expect(state(t)).toHaveText('Finished', { timeout: 60000 });
+    await expect(t.panel.locator('#flow-name')).toHaveText('Project > APP > Tender');
+    await expect(t.panel.locator('#run-numbers')).toContainText('6 of 6');
+    const file = await downloaded(t);
+    expect(file.data).toHaveLength(6);
+    expect(file.data.every((r) => String(r['APP ID'] ?? '').length > 0 && r['Tender: result'])).toBe(true);
+    const about = XLSX.utils.sheet_to_json(file.book.Sheets['About this grab'], { header: 1 }).map((r) => r.join(' | ')).join(' || ');
+    expect(about).toContain('From the APP search');
+  } finally { await t.close(); }
+});
+
 for (const [flowId, key, clusterId] of [['app_info', 'Package ID', 'package'], ['contract_info', 'Contract ID', 'contract'], ['experience_info', 'Record ID', 'company']]) {
   test(`${flowId}: collects list and detail, one row each`, async () => {
     const t = await setup({ rows: 12 });

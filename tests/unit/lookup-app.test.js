@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createEngine, TabGone } from '../../src/background/engine.js';
 import { estimateLookupApp, lookupConfig, parseDay, rankCandidates, resultText, tenderSearch } from '../../src/shared/lookup.js';
 import { buildProfile } from '../../src/shared/profile.js';
+import { lookupRows } from '../../src/shared/export.js';
 
 const profile = JSON.parse(readFileSync(new URL('../../profiles/eprocure.gov.bd.json', import.meta.url), 'utf8'));
 const schema = JSON.parse(readFileSync(new URL('../../profiles/schema.json', import.meta.url), 'utf8'));
@@ -48,7 +49,8 @@ function scriptedPortal({ loggedIn = true } = {}) {
   };
   const rowsOf = (flowId, fields) => {
     if (flowId === 'app_info') {
-      if (fields[APP] !== '901') return [];
+      // M15-T16: a Project search on the APP page lists APP 901's packages too.
+      if (fields[APP] !== '901' && fields.project !== 'P1') return [];
       return packages.map((p) => ({ key: p.id, values: { app_id: '901', organization: 'Public Works Department (PWD)', procuring_entity: 'Office A', procurement_nature: 'Works', procurement_method: p.method, package_no: p.no, package_description: p.title }, open: { pkgId: p.id } }));
     }
     if (flowId === 'tender_info') {
@@ -228,6 +230,27 @@ describe('an APP traced to its tenders (M15-T11, T12, T14)', () => {
     // Contract isn't asked for tenders whose Status says none can exist (D85).
     expect(pk['P/2'].lk.contract).toMatchObject({ result: 'skipped', why: 'Live' });
     expect(transport.calls.filter((c) => c.flowId === 'contract_info').map((c) => c.fields[CONTRACT])).toEqual(['2001']);
+  });
+});
+
+describe('Project > APP > Tender (M15-T16)', () => {
+  it('an APP page search stands in for the APP IDs: its packages are traced, each keeping its own APP ID', async () => {
+    const transport = scriptedPortal();
+    const store = memoryStore();
+    const engine = createEngine({ store, transport, pacing, sleep: async () => {}, random: () => 0 });
+    const searches = [{ key: 'search', fields: { project: 'P1' }, label: 'Project: P1' }];
+    const run = await engine.start({ tabId: 1, flowId: null, fields: {}, shown: [], loggedIn: true, size: 100, lookup: { cfg: config(true), ids: ['search'], searches, from: { text: 'Project: P1' } } });
+    const done = await settled(store, run.id);
+    expect(done.status).toBe('finished');
+    expect(done.lookup).toMatchObject({ total: 1, packages: 6, done: 6, from: { text: 'Project: P1' } });
+    const first = transport.calls.find((c) => c.flowId === 'app_info' && c.kind === 'list');
+    expect(first.fields).toMatchObject({ project: 'P1' });
+    expect(first.fields[APP]).toBeFalsy();
+    const rows = (await store.allRows(run.id)).filter((r) => r.kind === 'package');
+    expect(rows.map((r) => [r.appId, r.from])).toEqual(Array(6).fill(['901', 'search']));
+    expect(rows.find((r) => r.lk.app.records[0].list.package_no === 'P/1').lk.tender.records[0].key).toBe('2001');
+    expect(lookupRows(done, await store.allRows(run.id))).toHaveLength(6);
+    expect(done.log.some((e) => e.text === 'The APP search (Project: P1): 6 packages.')).toBe(true);
   });
 });
 

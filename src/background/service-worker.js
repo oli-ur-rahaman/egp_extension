@@ -351,7 +351,10 @@ const handlers = {
     return { onPortal: true, loggedIn: !!reply?.loggedIn, tabId: tab.id };
   },
   /** M15: starts Lookup by ID from this tab, which can be on any e-GP page: each request names its own flow. */
-  [MSG.LOOKUP_START]: async ({ tabId, ids, repeats, bad, ticked, chosen, mode = 'tender' }) => {
+  [MSG.LOOKUP_START]: async ({ tabId, ids: idsIn, repeats, bad, ticked, chosen, mode = 'tender', from = null }) => {
+    // M15-T16: from an APP page search (Project > APP > Tender): its searches stand in for the IDs.
+    const searches = from?.searches ?? null;
+    const ids = searches ? searches.map((/** @type {any} */ x) => x.key) : idsIn;
     const running = (await store.allRuns()).find((/** @type {any} */ r) => r.status === 'running');
     if (running) throw new Error('A run is already going in another tab. Pause or stop it first.');
     const profile = await getProfile();
@@ -367,7 +370,7 @@ const handlers = {
     for (const old of await store.allRuns()) if (old.dismissed) await store.deleteRun(old.id);
     await chrome.storage.session.set({ runAlive: true });
     const size = profile.flows[cfg.stages[0].flowId].list.request.defaultSize;
-    return (await getEngine()).start({ tabId: tab.id, flowId: null, fields: {}, shown: [], loggedIn: !!session?.loggedIn, size, lookup: { cfg, ids, repeats, bad } });
+    return (await getEngine()).start({ tabId: tab.id, flowId: null, fields: {}, shown: [], loggedIn: !!session?.loggedIn, size, lookup: { cfg, ids, repeats, bad, searches, from: from ? { text: from.text } : null } });
   },
   [MSG.RUN_STATE]: async ({ tabId }) => {
     const run = await runFor(tabId);

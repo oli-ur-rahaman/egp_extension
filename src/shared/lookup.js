@@ -377,7 +377,9 @@ export function nextPlanStep(row, cfg) {
   const p = row.plan ?? {};
   if (p.done) return null;
   const m = cfg.appMode;
-  return { stage: PLAN, kind: 'list', flowId: m.appFlow, page: (p.page ?? 0) + 1, fields: { ...cfg.base[m.appFlow], [m.appField]: row.key } };
+  // M15-T16: from an APP page search (Project > APP > Tender), its own fields; else the APP ID.
+  const fields = row.search ? { ...cfg.base[m.appFlow], ...row.search.fields } : { ...cfg.base[m.appFlow], [m.appField]: row.key };
+  return { stage: PLAN, kind: 'list', flowId: m.appFlow, page: (p.page ?? 0) + 1, fields };
 }
 
 /** One page of an APP's list: its packages, every page of them (insight 98). */
@@ -387,7 +389,7 @@ export function applyPlan(row, step, answer, cfg) {
   p.packages ??= [];
   p.page = step.page;
   for (const r of answer.empty ? [] : answer.rows ?? []) {
-    if (digits(r.values[m.appIdKey]) !== digits(row.key) || p.packages.some((x) => x.key === r.key)) continue;
+    if ((!row.search && digits(r.values[m.appIdKey]) !== digits(row.key)) || p.packages.some((x) => x.key === r.key)) continue;
     p.packages.push({ key: r.key, list: r.values, open: r.open });
   }
   p.totalPages = answer.empty ? 0 : answer.totalPages ?? 1;
@@ -402,7 +404,9 @@ export function packageRows(row, cfg) {
   return (row.plan?.packages ?? []).map((pk) => ({
     key: `${row.key}/${pk.key}`,
     kind: 'package',
-    appId: row.key,
+    // A search's packages belong to many APPs: each keeps its own APP ID, and which input row it came from.
+    appId: row.search ? digits(pk.list?.[m.appIdKey]) || row.key : row.key,
+    from: row.key,
     pending: 1,
     lk: { [m.appStage]: { page: 1, totalPages: 1, listDone: true, records: [{ key: pk.key, list: pk.list, open: pk.open }] } },
   }));
@@ -551,8 +555,9 @@ export const howText = (how) => ({ title: 'Same title, confirmed on the notice',
  * D27 for APP mode: the number of packages is known only once the APPs are read, so the time is given per 10 packages.
  * A search is shared by about two packages; about 1.5 notices are opened for each.
  */
-export function estimateLookupApp({ pacing, cfg }) {
+export function estimateLookupApp({ pacing, cfg, packages }) {
   const later = cfg.stages.filter((s) => !s.byPackage && s.id !== cfg.appMode.appStage);
-  const per = 10;
+  // M15-T16: from an APP search the number of packages is known before Start.
+  const per = packages ?? 10;
   return estimate({ pacing, listRequests: per * (0.5 + later.length), detailRequests: per * (2.5 + later.filter((s) => s.detail).length) });
 }

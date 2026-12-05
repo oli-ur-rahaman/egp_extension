@@ -157,6 +157,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn.filled { height: 40px; border-radius: 20px; border: 0; padding: 0 24px; background: var(--primary); color: var(--on-primary); }
 .btn.filled:hover { box-shadow: var(--shadow); background: var(--primary); }
 .btn.wide { width: 100%; }
+/* M15-T16: the offer to trace an APP search's packages, on the Before you start sheet. */
+.trace-offer { margin: 8px 0 12px; padding: 12px; border-radius: 12px; background: var(--surface-2); }
+.trace-offer .plan-sub { margin: 0 0 8px; }
 .btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); border-color: transparent; box-shadow: none; cursor: not-allowed; }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
 .icon-btn:hover { background: var(--surface-2); color: var(--text); }

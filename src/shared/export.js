@@ -406,9 +406,9 @@ export function lookupRows(run, rows) {
   if (run.lookup.cfg.mode !== 'app') return rows.filter((r) => !r.kind);
   const stage = run.lookup.cfg.appMode.appStage;
   return rows.filter((r) => r.kind === 'appId').flatMap((a) => {
-    const packages = rows.filter((r) => r.kind === 'package' && r.appId === a.key);
+    const packages = rows.filter((r) => r.kind === 'package' && (r.from ?? r.appId) === a.key);
     if (packages.length) return packages;
-    return [{ key: a.key, appId: a.key, kind: 'package', lk: { [stage]: { result: a.plan?.result ?? 'notReached', done: true } } }];
+    return [{ key: a.key, appId: a.search ? '' : a.key, kind: 'package', lk: { [stage]: { result: a.plan?.result ?? 'notReached', done: true } } }];
   });
 }
 
@@ -456,12 +456,12 @@ export function buildLookupWorkbook({ profile, run, rows: allRows, toolVersion, 
   const traced = app ? run.lookup.packages ?? 0 : run.lookup.total;
   const complete = run.status === 'finished' && run.lookup.done === traced && !run.stats.detailFailed;
 
-  title(`Lookup by ${cfg.inputName}`, 14);
+  title(run.lookup.from ? 'Project > APP > Tender: packages of an APP search, traced' : `Lookup by ${cfg.inputName}`, 14);
   gap();
   title('What was done');
   const skips = [...new Set(cfg.stages.filter((s) => s.ticked && s.skipWhen).map((s) => s.skipWhen.label))];
   const skipped = cfg.stages.filter((s) => s.ticked && s.skipWhen).map((s) => s.name);
-  if (app) para(`Took each APP ID you gave and read its package list. Each package's tender was then searched for on the eTender page with every fact the APP gives as a filter: department, office, nature, method, procurement type, budget type, and a window around the planned advertisement date; if none, without the date, then without the method. The candidates were ranked by title, then by date, and a tender counts only when its notice names the same App ID and Package No. ${ticked.filter((s) => !s.byPackage && s.id !== cfg.appMode.appStage).map((s) => s.name).join(' and ') || 'No later stage'} ${ticked.filter((s) => !s.byPackage && s.id !== cfg.appMode.appStage).length ? 'then searched by the tender found.' : 'was ticked.'}${skipped.length ? ` ${skipped.join(' and ')} ${skipped.length === 1 ? 'was' : 'were'} not checked for tenders whose Status is ${skips.join('; ')}, as none can exist yet.` : ''} One row per package, in the order of the APP IDs you gave; an APP with no packages has one row saying so.`, 100);
+  if (app) para(`${run.lookup.from ? `Took every package of your APP page search (${run.lookup.from.text}).` : 'Took each APP ID you gave and read its package list.'} Each package's tender was then searched for on the eTender page with every fact the APP gives as a filter: department, office, nature, method, procurement type, budget type, and a window around the planned advertisement date; if none, without the date, then without the method. The candidates were ranked by title, then by date, and a tender counts only when its notice names the same App ID and Package No. ${ticked.filter((s) => !s.byPackage && s.id !== cfg.appMode.appStage).map((s) => s.name).join(' and ') || 'No later stage'} ${ticked.filter((s) => !s.byPackage && s.id !== cfg.appMode.appStage).length ? 'then searched by the tender found.' : 'was ticked.'}${skipped.length ? ` ${skipped.join(' and ')} ${skipped.length === 1 ? 'was' : 'were'} not checked for tenders whose Status is ${skips.join('; ')}, as none can exist yet.` : ''} One row per package, in the order of the APP IDs you gave; an APP with no packages has one row saying so.`, 100);
   else para(`Took each ${cfg.inputName} you gave and looked for it stage by stage (${cfg.order.map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}), every ${cfg.inputName} through one stage before the next, with only the ID filled in. Each stage's search row is kept whole; its detail page was opened where one of its fields was ticked, or where a later stage needed it: the notice gives the APP, whose package is matched by Package No.${skipped.length ? ` ${skipped.join(' and ')} ${skipped.length === 1 ? 'was' : 'were'} not checked for tenders whose Status is ${skips.join('; ')}, as none can exist yet; their result says "Not checked" and the Status.` : ''} One row per ${cfg.inputName}, in the order you gave them.`, 86);
   gap();
   title('The grab');
@@ -473,8 +473,12 @@ export function buildLookupWorkbook({ profile, run, rows: allRows, toolVersion, 
   kv('Interruptions', run.interruptions.length ? `${run.interruptions.length}, each resumed. No data lost.` : 'None');
   kv('Tool / rules version', `Procurement Data Management System (PDMS) ${toolVersion} / site rules ${profileVersion}`);
   gap();
-  title(`${cfg.inputPlural} you gave`);
-  if (app) {
+  title(run.lookup.from ? 'What you gave' : `${cfg.inputPlural} you gave`);
+  if (app && run.lookup.from) {
+    // M15-T16: Project > APP > Tender, from the APP page's own search.
+    kv('From the APP search', run.lookup.from.text);
+    kv('Packages traced', `${run.lookup.done.toLocaleString('en-US')} of ${(run.lookup.packages ?? 0).toLocaleString('en-US')}`);
+  } else if (app) {
     const plan = tally.plan ?? {};
     kv(`${cfg.inputPlural} read`, `${((plan.found ?? 0) + (plan.none ?? 0)).toLocaleString('en-US')} of ${run.lookup.total.toLocaleString('en-US')}${plan.none ? `; ${plan.none.toLocaleString('en-US')} not found or with no packages` : ''}`);
     kv('Packages traced', `${run.lookup.done.toLocaleString('en-US')} of ${(run.lookup.packages ?? 0).toLocaleString('en-US')}`);
