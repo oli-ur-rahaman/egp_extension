@@ -235,6 +235,15 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
     const value = (form.get(FLOWS[flowId].searchField) ?? '').trim();
     const fromApp = appWorldList(flowId, form, value);
     if (fromApp !== null) return fromApp;
+    // M15-T15: with traceSearch on, a page's own search (no ID) lists the lookup world's rows, as a user's search would:
+    // its tenders (an LTM one hidden logged out), every contract (7100004 has two), every experience record.
+    if (!value && state.traceSearch && flowId !== 'app_info') {
+      return worldPage(flowId, {
+        tender_info: world.filter((w) => !(w.ltm && !state.loggedIn)).map((w) => w.tenderRow),
+        contract_info: world.flatMap((w) => w.contractRows),
+        experience_info: world.flatMap((w) => w.recordRows),
+      }[flowId]);
+    }
     if (!value) return null;
     const w = world.find((x) => (flowId === 'app_info' ? x.app : x.tender) === value);
     if (!w) return null;
@@ -376,6 +385,8 @@ export function createMockPortal({ rows = {}, loggedIn = false, latencyMs = 0 } 
     useAppWorldSearch(value) { state.appWorldSearch = value; },
     /** D90: an APP search by organisation and year answers with the unlisted project's packages among others. @param {boolean} value */
     useProjectNameSearch(value) { state.projectNameSearch = value; },
+    /** M15-T15: a Tender, Contract or Experience Info search lists the lookup world's rows. @param {boolean} value */
+    useTraceSearch(value) { state.traceSearch = value; },
     /** Row IDs held for a flow, so a test can check for losses. */
     rowIds: (flowId) => data[flowId].rows.map((r) => r.id),
     /** Row IDs that belong to an office. */

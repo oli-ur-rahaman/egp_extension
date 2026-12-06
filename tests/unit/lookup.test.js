@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createEngine, TabGone } from '../../src/background/engine.js';
-import { estimateLookup, fieldValue, lookupConfig, nextStep, packageMatches, parseIds, resultText, skipReason, stageGroups } from '../../src/shared/lookup.js';
+import { PLAN, estimateLookup, estimateTrace, fieldValue, lookupConfig, nextStep, packageMatches, parseIds, resultText, skipReason, stageGroups } from '../../src/shared/lookup.js';
 import { buildProfile } from '../../src/shared/profile.js';
 
 const profile = JSON.parse(readFileSync(new URL('../../profiles/eprocure.gov.bd.json', import.meta.url), 'utf8'));
@@ -132,6 +132,11 @@ function scriptedPortal({ loggedIn = true } = {}) {
   const contracts = { 1002: ['c1002'], 1003: ['c1003'], 1004: ['c1004a', 'c1004b'], 1008: ['c1008'] };
   const experience = { 1003: ['e1003'] };
   const rowsOf = (flowId, fields) => {
+    // M15-T15: a search with no ID filled in, as a user's own: a tender list, a contractor's contracts (1004 has two
+    // lots, both theirs), and experience records, one entered by hand with no Tender ID (insight 76).
+    if (flowId === 'tender_info' && !fields[TENDER]) return fields.office === 'none' ? [] : ['1003', '1001', '1002'].map((id) => ({ key: id, values: { tender_id: id, status: statuses[id] ?? 'Contract Awarded' }, open: { id } }));
+    if (flowId === 'contract_info' && !fields[CONTRACT]) return [['c1004a', '1004'], ['c1002', '1002'], ['c1004b', '1004'], ['c1003', '1003']].map(([c, t]) => ({ key: c, values: { tender_id: t, contract_award_to: 'one firm' }, open: { c } }));
+    if (flowId === 'experience_info' && !fields[EXPERIENCE]) return [{ key: 'e1003', values: { tender_id: '1003' }, open: { e: 'e1003' } }, { key: 'e9', values: { tender_id: 'Manual' }, open: { e: 'e9' } }];
     if (flowId === 'tender_info') {
       const id = fields[TENDER];
       if (id === '1006' || (ltm.has(id) && !loggedIn)) return [];
@@ -316,5 +321,153 @@ describe('the estimate (M15-AT6, D27, D63)', () => {
     expect(time.batch).toBeGreaterThan(100);
     expect(time.batch).toBeLessThan(1000);
     expect(time.batch * time.perId).toBeLessThanOrEqual(6 * 3600);
+  });
+});
+
+describe('Trace each tender, from a search (M15-T15, D93)', () => {
+  const office = { office: '7' };
+  /** A search on a page, traced: its tenders through the stages, as the panel starts it. */
+  async function trace(flowId, { ticked = ['contract'], chosen = [], transport = scriptedPortal(), store = memoryStore(), size, repeatSize, searches = [{ key: 'search', fields: office, label: 'Office 7' }] } = {}) {
+    const engine = createEngine({ store, transport, pacing, sleep: async () => {}, random: () => 0 });
+    const cfg = lookupConfig(profile, { ticked, chosen, trace: flowId }, base);
+    if (size) cfg.trace.size = size;
+    if (repeatSize !== undefined) cfg.trace.repeatSize = repeatSize;
+    const run = await engine.start({ tabId: 1, flowId: null, fields: {}, shown: [], loggedIn: true, size: 100, lookup: { cfg, ids: searches.map((s) => s.key), searches, from: { text: 'Office 7', trace: flowId, flowName: 'Search page' } } });
+    const done = await settled(store, run.id);
+    const all = await store.allRows(run.id);
+    return { run: done, all, rows: all.filter((r) => !r.kind), transport, cfg, engine, store };
+  }
+
+  it('the config: the search is read first, then the stages; Tender Info fills the Tender stage from its own row', () => {
+    const t2 = lookupConfig(profile, { ticked: ['contract'], chosen: [], trace: 'tender_info' }, base);
+    expect(t2.order).toEqual([PLAN, 'tender', 'contract']);
+    expect(t2.trace).toEqual({ flowId: 'tender_info', idKey: 'tender_id', prefill: 'tender', size: 100, repeatSize: 50 });
+    expect(t2.base.tender_info).toEqual(base.tender_info);
+    const t4 = lookupConfig(profile, { ticked: ['contract'], chosen: [], trace: 'contract_info' }, base);
+    expect(t4.trace).toMatchObject({ flowId: 'contract_info', prefill: null });
+    expect(t4.base.contract_info).toEqual(base.contract_info);
+    // Only Tender IDs are traced from a search; APP mode and pasted IDs have no trace.
+    expect(lookupConfig(profile, { ticked: ['contract'], chosen: [], mode: 'app', trace: 'tender_info' }, base).trace).toBeNull();
+    expect(lookupConfig(profile, { ticked: ['contract'], chosen: [] }, base).trace).toBeNull();
+  });
+
+  it('Tender Info: each tender in the order listed, its Tender stage from the search row, not searched again', async () => {
+    const { run, rows, transport } = await trace('tender_info');
+    expect(run.status).toBe('finished');
+    expect(rows.map((r) => r.key)).toEqual(['1003', '1001', '1002']);
+    expect(run.lookup).toMatchObject({ total: 3, done: 3, inputs: 1 });
+    // The search went out with its own fields; no tender was then searched by its ID.
+    expect(transport.calls[0]).toBe(`tender_info list ${JSON.stringify({ blank: 'tender', office: '7' })} p1`);
+    expect(transport.calls.filter((c) => c.startsWith('tender_info list') && c.includes(TENDER))).toEqual([]);
+    expect(rows.map((r) => r.lk.tender.result)).toEqual(['found', 'found', 'found']);
+    // The Status in the search row still leaves a Live tender's Contract out (D85).
+    expect(rows.find((r) => r.key === '1001').lk.contract).toMatchObject({ result: 'skipped', why: 'Live' });
+    expect(run.log.some((e) => e.text === 'Your search: 3 rows read, 3 tenders to trace.')).toBe(true);
+    expect(run.log.at(-1).text).toMatch(/^Finished: 3 of 3 tenders traced, from your search/);
+    expect(run.stats.rows).toBe(3);
+  });
+
+  it("Contract Info by contractor: a tender on two rows is traced once, and keeps all its contracts (D93)", async () => {
+    const { run, rows, transport } = await trace('contract_info');
+    expect(rows.map((r) => r.key)).toEqual(['1004', '1002', '1003']);
+    // No row of the search stands in for a stage: each tender is searched by its ID, as if pasted.
+    expect(transport.calls.filter((c) => c.startsWith('tender_info list'))).toHaveLength(3);
+    expect(rows.find((r) => r.key === '1004').lk.contract.records.map((r) => r.key)).toEqual(['c1004a', 'c1004b']);
+    expect(run.log.some((e) => e.text === 'Your search: 4 rows read, 3 tenders to trace.')).toBe(true);
+  });
+
+  it('Experience Info: a record with no Tender ID (entered by hand) is counted, not traced', async () => {
+    const { run, rows, all } = await trace('experience_info');
+    expect(rows.map((r) => r.key)).toEqual(['1003']);
+    expect(all.find((r) => r.kind === 'search').plan).toMatchObject({ done: true, read: 2, tenders: 1, noId: 1 });
+    expect(run.log.some((e) => e.text === 'Your search: 2 rows read, 1 tender to trace; 1 row with no Tender ID (entered by hand), not traced.')).toBe(true);
+  });
+
+  it('rows hidden by the portal\'s sorting: the list is read again at another size, and they are found (insight 1, insight 3)', async () => {
+    const portal = scriptedPortal();
+    // At 2 a page, the second page repeats a row and hides another, as tied timestamps do.
+    const flaky = { ...portal, list: async (run, page, size, fields, flowId) => {
+      if (flowId === 'contract_info' && !fields[CONTRACT] && size === 2) {
+        portal.calls.push(`contract_info list search p${page} at 2`);
+        const pages = [['c1004a', '1004'], ['c1002', '1002'], ['c1002', '1002'], ['c1003', '1003']];
+        return { outcome: 'OK', empty: false, totalPages: 2, rows: pages.slice((page - 1) * 2, page * 2).map(([c, t]) => ({ key: c, values: { tender_id: t }, open: { c } })) };
+      }
+      return portal.list(run, page, size, fields, flowId);
+    } };
+    const { run, rows, all } = await trace('contract_info', { transport: flaky, size: 2, repeatSize: 3 });
+    expect(portal.calls.filter((c) => c.startsWith('contract_info list') && !c.includes(CONTRACT))).toEqual([
+      'contract_info list search p1 at 2',
+      'contract_info list search p2 at 2',
+      `contract_info list ${JSON.stringify({ blank: 'contract', office: '7' })} p1`,
+      `contract_info list ${JSON.stringify({ blank: 'contract', office: '7' })} p2`,
+    ]);
+    expect(rows.map((r) => r.key)).toEqual(['1004', '1002', '1003']);
+    expect(all.find((r) => r.kind === 'search').plan).toMatchObject({ read: 4, expected: 4, sweep: 2, tenders: 3 });
+    expect(run.log.some((e) => e.text === "Your search: 1 row hidden by the portal's sorting. Reading the list once more at another size to find them.")).toBe(true);
+  });
+
+  it('a search with nothing in it: nothing to trace, and the run finishes', async () => {
+    const { run, rows } = await trace('tender_info', { searches: [{ key: 'search', fields: { office: 'none' }, label: 'Office none' }] });
+    expect(run.status).toBe('finished');
+    expect(rows).toEqual([]);
+    expect(run.log.some((e) => e.text === 'No tenders to trace.')).toBe(true);
+  });
+
+  it('several offices (D66): each is read in turn, and a tender met twice is one row', async () => {
+    const searches = [{ key: 'search-1', fields: { office: '7' }, label: 'Office 7' }, { key: 'search-2', fields: { office: '8' }, label: 'Office 8' }];
+    const { run, rows } = await trace('tender_info', { searches });
+    expect(rows.map((r) => r.key)).toEqual(['1003', '1001', '1002']);
+    expect(run.lookup).toMatchObject({ total: 3, done: 3, inputs: 2 });
+    expect(run.log.some((e) => e.text === 'Office Office 8: 3 rows read, 3 tenders to trace.')).toBe(true);
+  });
+
+  it('a closed tab while the search is read, then Resume: nothing lost, nothing asked twice', async () => {
+    const whole = await trace('contract_info', { size: 2, repeatSize: null });
+    const portal = scriptedPortal();
+    let n = 0;
+    const flaky = { ...portal, list: async (...a) => { n += 1; if (n === 2) throw new TabGone(); return portal.list(...a); } };
+    const store = memoryStore();
+    const engine = createEngine({ store, transport: flaky, pacing, sleep: async () => {}, random: () => 0 });
+    const cfg = lookupConfig(profile, { ticked: ['contract'], chosen: [], trace: 'contract_info' }, base);
+    cfg.trace.size = 2;
+    cfg.trace.repeatSize = null;
+    const searches = [{ key: 'search', fields: office, label: 'Office 7' }];
+    const run = await engine.start({ tabId: 1, flowId: null, fields: {}, shown: [], loggedIn: true, size: 100, lookup: { cfg, ids: ['search'], searches, from: { text: 'Office 7', trace: 'contract_info' } } });
+    expect(await settled(store, run.id)).toMatchObject({ status: 'paused', pauseKind: 'tab' });
+    await engine.resume(run.id, 2);
+    const done = await settled(store, run.id);
+    expect(done.status).toBe('finished');
+    expect(done.lookup.total).toBe(3);
+    expect((await store.allRows(run.id)).filter((r) => !r.kind).map((r) => [r.key, r.lk])).toEqual(whole.rows.map((r) => [r.key, r.lk]));
+    expect(portal.calls).toEqual(whole.transport.calls);
+  });
+
+  it('the estimate: the list pages, then every stage for each row; a stage filled from the search row costs nothing (D93)', () => {
+    const real = profile.pageStates.pacing;
+    const t2 = lookupConfig(profile, { ticked: ALL, chosen: everyDetail, trace: 'tender_info' }, base);
+    expect(estimateTrace({ pacing: real, cfg: t2, rows: 100, pages: 1 }).requests).toBe(1 + 100 * 7);
+    const t4 = lookupConfig(profile, { ticked: ALL, chosen: everyDetail, trace: 'contract_info' }, base);
+    const time = estimateTrace({ pacing: real, cfg: t4, rows: 100, pages: 1 });
+    expect(time.requests).toBe(1 + 100 * 8);
+    // No cap: a big search says how long, and in how many sprints.
+    const big = estimateTrace({ pacing: real, cfg: t4, rows: 3000, pages: 30 });
+    expect(big.level).toBe('unrealistic');
+    expect(big.sprints).toBeGreaterThan(4);
+  });
+
+  it('the profile: a page traced by a column it hasn\'t, or a stage filled from another page, is refused at load', () => {
+    const bad = structuredClone(profile);
+    bad.lookup.traceFrom.flows.contract_info.idKey = 'no_such_key';
+    bad.lookup.traceFrom.flows.experience_info.prefill = 'tender';
+    const problems = (() => {
+      try {
+        buildProfile({ shipped: bad, schema });
+        return [];
+      } catch (err) {
+        return err.problems ?? [String(err)];
+      }
+    })().join('\n');
+    expect(problems).toContain('lookup.traceFrom: idKey "no_such_key" isn\'t a list key of "contract_info"');
+    expect(problems).toContain('lookup.traceFrom: stage "tender" doesn\'t search "experience_info" by "tender_id"');
   });
 });

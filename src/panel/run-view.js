@@ -11,7 +11,7 @@ import { banner } from './view.js';
 const n = (value) => (value ?? 0).toLocaleString('en-US');
 
 /** D25, D27, D32: the real size, what to collect, how long it will take. Nothing is ticked until the user chooses, unless they chose it last time. */
-export function buildPlanSheet({ flow, plan, remembered, limit, onStart, onClose, onTrace = /** @type {(() => any) | null} */ (null) }) {
+export function buildPlanSheet({ flow, plan, remembered, limit, onStart, onClose, onTrace = /** @type {(() => any) | null} */ (null), traceKind = 'package' }) {
   const known = new Set(flow.detail?.fields.map((f) => f.id));
   const ticked = new Set(remembered.filter((id) => known.has(id)));
   const detail = flow.detail;
@@ -140,9 +140,12 @@ export function buildPlanSheet({ flow, plan, remembered, limit, onStart, onClose
         h('ul', {}, ...plan.searches.map((s) => h('li', { 'data-office': s.key }, h('span', {}, s.labels.office), h('b', {}, `${s.pages > 1 ? 'about ' : ''}${n(s.rows)} rows`))))),
       !report && !plan.searches && h('p', { class: 'plan-sub' }, empty ? 'The portal has no records for these filters.' : `${n(plan.totalPages)} list ${plan.totalPages === 1 ? 'page' : 'pages'} at ${plan.size} rows each, as the portal counts them right now.`),
       // M15-T16: Project > APP > Tender. This search's packages go on to their tenders instead of a plain list.
+      // M15-T15: on Tender, Contract and Experience Info, each tender of the search goes through every stage.
       onTrace && !empty && !tooBig && h('div', { class: 'trace-offer', id: 'plan-trace-offer' },
-        h('p', { class: 'plan-sub' }, 'Follow each of these packages to its tender, contract and experience record, in one file.'),
-        h('button', { id: 'plan-trace', type: 'button', class: 'btn wide', onclick: () => onTrace() }, 'Trace each package to its tender')),
+        h('p', { class: 'plan-sub' }, traceKind === 'tender'
+          ? 'Follow each tender in these rows through its notice, APP, contract and experience record, in one file: one row per tender.'
+          : 'Follow each of these packages to its tender, contract and experience record, in one file.'),
+        h('button', { id: 'plan-trace', type: 'button', class: 'btn wide', onclick: () => onTrace() }, traceKind === 'tender' ? 'Trace each tender' : 'Trace each package to its tender')),
       tooBig && banner('bad', `A search by this kind of filter can't go over ${n(limit)} rows. Add Department and a date window to narrow it.`, 'Too many rows'),
       detail && h('h3', { class: 'plan-h' }, 'Detail-page data to collect'),
       detail && h('p', { class: 'hint' }, "Open a group to pick its fields. One page holds them all, so ticking more doesn't take longer. Only what you tick goes in the file."),
@@ -212,6 +215,14 @@ export function renderRun(run, actions, flowName) {
       const plan = tally.plan ?? {};
       numbers.push([run.lookup.from?.project ? 'Financial years' : run.lookup.from ? 'APP search' : cfg.inputPlural, `${n((plan.found ?? 0) + (plan.none ?? 0))} of ${n(total)} read${plan.found ? ` · ${n(plan.found)} with packages` : ''}${plan.none ? ` · ${n(plan.none)} not found` : ''}`]);
       if (pass > 0) numbers.push(['Packages through every stage', `${n(done)} of ${n(packages)}`]);
+    } else if (cfg.trace) {
+      // M15-T15: first the search's list, then each of its tenders stage by stage. Its searches hold the first rows.
+      const inputs = run.lookup.inputs ?? 1;
+      if (going && pass === 0) numbers.push(['Stage now', `Reading the list of your search${inputs > 1 ? `: office ${n(Math.min((run.lookup.steps ?? 0) + 1, inputs))} of ${n(inputs)}` : ''}`]);
+      if (going && pass === 0 && run.lookup.planNow) numbers.push(['Now', run.lookup.planNow.text]);
+      else if (going && now) numbers.push(['Stage now', `${now.name}, ${pass} of ${cfg.order.length - 1}: ${n(Math.max(0, (run.lookup.cursor ?? -1) + 1 - inputs))} of ${n(total)} done`]);
+      numbers.push(['Tenders in the search', n(total)]);
+      if (pass > 0) numbers.push(['Tenders through every stage', `${n(done)} of ${n(total)}`]);
     } else {
       if (going && now) numbers.push(['Stage now', `${now.name}, ${pass + 1} of ${cfg.order.length}: ${n((run.lookup.cursor ?? -1) + 1)} of ${n(total)} done`]);
       numbers.push([`${cfg.inputPlural} through every stage`, `${n(done)} of ${n(total)}`]);

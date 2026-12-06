@@ -288,6 +288,18 @@ function checkLookup(profile) {
     for (const key of ['year', ...(project.narrow ? ['budget', 'nature'] : [])]) if (!lists[key]) problems.push(`lookup.projectMode: source "${project.listsSource}" has no "${key}" list`);
     if (appFlow && project.byName && !listKeys(appFlow).includes(project.byName.listKey)) problems.push(`lookup.projectMode: byName.listKey "${project.byName.listKey}" isn't a list key of the APP flow`);
   }
+  // M15-T15: a page a search is traced from must have a list, its rows the Tender ID, and a stage it fills must read that page.
+  for (const [flowId, trace] of Object.entries(profile.lookup.traceFrom?.flows ?? {})) {
+    const flow = profile.flows?.[flowId];
+    if (!flow?.list) {
+      problems.push(`lookup.traceFrom: "${flowId}" isn't a flow with a list`);
+      continue;
+    }
+    if (!listKeys(flow).includes(trace.idKey)) problems.push(`lookup.traceFrom: idKey "${trace.idKey}" isn't a list key of "${flowId}"`);
+    const filled = trace.prefill ? profile.lookup.stages.find((/** @type {any} */ s) => s.id === trace.prefill) : null;
+    if (trace.prefill && !filled) problems.push(`lookup.traceFrom: prefill "${trace.prefill}" isn't a stage`);
+    else if (filled && (filled.flow !== flowId || filled.rowKey !== trace.idKey)) problems.push(`lookup.traceFrom: stage "${trace.prefill}" doesn't search "${flowId}" by "${trace.idKey}", so its row can't be the search's own`);
+  }
   return problems;
 }
 

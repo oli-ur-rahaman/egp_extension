@@ -47,6 +47,24 @@
         "order": { "$ref": "#/$defs/strings" },
         "maxPages": { "type": "integer", "minimum": 1 },
         "maxRecords": { "type": "integer", "minimum": 1 },
+        "traceFrom": {
+          "type": "object",
+          "description": "M15-T15: the pages a search can be traced from",
+          "required": ["flows"],
+          "additionalProperties": false,
+          "properties": {
+            "$comment": { "type": "string" },
+            "flows": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "required": ["idKey"],
+                "additionalProperties": false,
+                "properties": { "idKey": { "type": "string" }, "prefill": { "type": "string" } }
+              }
+            }
+          }
+        },
         "projectMode": {
           "type": "object",
           "description": "D89: Lookup by Project",

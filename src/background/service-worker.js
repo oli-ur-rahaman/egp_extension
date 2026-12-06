@@ -378,12 +378,15 @@ const handlers = {
     const base = Object.fromEntries(Object.entries(/** @type {Record<string, any>} */ (profile.flows)).filter(([, f]) => f.list).map(([id, f]) => [id, blankFields(f)]));
     // M15 L2: APP mode searches eTender by office, so it needs PWD's office IDs (the user's own placements included).
     const offices = mode === 'app' ? (await loadOfficeTree()).tree.egpOffices : {};
-    const cfg = lookupConfig(profile, { ticked, chosen, mode }, base, { offices, today: Date.now(), loggedIn: !!session?.loggedIn });
+    // M15-T15: a search on Tender, Contract or Experience Info, traced: its page's rule comes from the profile.
+    const trace = mode === 'tender' && from?.trace && profile.lookup.traceFrom?.flows?.[from.trace] ? from.trace : null;
+    if (from?.trace && !trace) throw new Error("This page's search can't be traced to its tenders.");
+    const cfg = lookupConfig(profile, { ticked, chosen, mode, trace }, base, { offices, today: Date.now(), loggedIn: !!session?.loggedIn });
     if (!cfg.stages.length) throw new Error('Tick at least one stage.');
     for (const old of await store.allRuns()) if (old.dismissed) await store.deleteRun(old.id);
     await chrome.storage.session.set({ runAlive: true });
     const size = profile.flows[cfg.stages[0].flowId].list.request.defaultSize;
-    return (await getEngine()).start({ tabId: tab.id, flowId: null, fields: {}, shown: [], loggedIn: !!session?.loggedIn, size, lookup: { cfg, ids, repeats, bad, searches, from: from ? { text: from.text, ...(from.project ? { project: true } : {}), ...(from.byName ? { byName: true } : {}) } : null } });
+    return (await getEngine()).start({ tabId: tab.id, flowId: null, fields: {}, shown: [], loggedIn: !!session?.loggedIn, size, lookup: { cfg, ids, repeats, bad, searches, from: from ? { text: from.text, ...(from.project ? { project: true } : {}), ...(from.byName ? { byName: true } : {}), ...(trace ? { trace, flowName: profile.flows[trace].name } : {}) } : null } });
   },
   // D90: one page of the APP search for the panel, to list the project names a narrowed search holds. Refused while a run goes.
   [MSG.LOOKUP_LIST]: async ({ tabId, fields, page }) => {

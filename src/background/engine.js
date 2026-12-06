@@ -52,7 +52,7 @@ function mergeLog(mine = [], theirs = [], since = 0) {
   return [...theirs, ...mine.filter((e) => e.at >= since && !seen.has(`${e.at}|${e.text}`))].sort((a, b) => a.at - b.at);
 }
 
-import { PLAN, applyDetail, applyList, applyPlan, applySource, applyTenderDetail, applyTenderList, nextPlanStep, nextStep, packageRows, resultText, retryTender, rowSummary, settle, windowText } from '../shared/lookup.js';
+import { PLAN, applyDetail, applyList, applyPlan, applySource, applyTenderDetail, applyTenderList, nextPlanStep, nextStep, packageRows, resultText, retryTender, rowSummary, settle, traceRows, windowText } from '../shared/lookup.js';
 
 export class TabGone extends Error {}
 export class NetworkError extends Error {}
@@ -152,10 +152,13 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
     run.phase = 'done';
     run.finishedAt = now();
     run.reason = null;
-    run.stats.rows = await store.countRows(run.id);
+    // M15-T15: a traced search's own rows aren't data; its tenders are.
+    run.stats.rows = run.lookup?.cfg.trace ? run.lookup.total : await store.countRows(run.id);
     const st = run.stats;
     const parts = !run.lookup ? [plural(st.rows, 'row')] : run.lookup.cfg.mode === 'app'
       ? [`${count(run.lookup.done)} of ${count(run.lookup.packages ?? 0)} packages traced, from ${count(run.lookup.total)} ${run.lookup.from?.project ? (run.lookup.total === 1 ? 'financial year' : 'financial years') : run.lookup.total === 1 ? run.lookup.cfg.inputName : run.lookup.cfg.inputPlural}`]
+      : run.lookup.cfg.trace
+      ? [`${count(run.lookup.done)} of ${plural(run.lookup.total, 'tender')} traced, from your search`]
       : [`${count(run.lookup.done)} of ${count(run.lookup.total)} ${run.lookup.cfg.inputPlural} traced`];
     if (run.offices) parts.push(`${count(run.officeIndex)} of ${plural(run.offices.length, 'report')} read`);
     if (run.clusters.length || run.lookup) parts.push(`${count(st.detailDone)} detail ${st.detailDone === 1 ? 'page' : 'pages'} read`);
@@ -337,6 +340,36 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
    * M15, D85: stage by stage. `pass` is the stage under way and `cursor` the last row it finished, both kept on the run,
    * so the tally and the place are saved together and a stop can never count a row twice or skip one.
    */
+  /**
+   * M15-T15: after a page of a traced search, what the run screen and the log say, and the search's row saved. Once read,
+   * the row keeps its counts, not the rows and IDs it met, so it stays small.
+   */
+  async function tracePlanned(run, row) {
+    const p = row.plan;
+    const named = (run.lookup.inputs ?? 1) > 1 ? `Office ${row.search?.label ?? row.key}` : 'Your search';
+    if (p.hidden && !p.hiddenSaid) {
+      p.hiddenSaid = true;
+      note(run, 'warn', `${named}: ${plural(p.hidden, 'row')} hidden by the portal's sorting. Reading the list once more at another size to find them.`);
+    }
+    if (!p.done) {
+      run.lookup.planNow = { text: `${named}: ${p.sweep === 2 ? 'reading again, ' : ''}page ${count(Math.max(1, p.page))} of ${count(Math.max(1, p.totalPages ?? 1))}, ${plural(p.ids.length, 'tender')} so far` };
+      await store.updateRow(run.id, row.key, { plan: p });
+      return;
+    }
+    run.lookup.planNow = null;
+    const read = p.seen.length;
+    if (p.moved) note(run, 'warn', `${named}: the list ended at page ${count(p.totalPages)}, earlier than at the start: rows moved during the run.`);
+    if (read < (p.expected ?? 0)) note(run, 'warn', `${named}: the portal counted ${plural(p.expected, 'row')}; ${count(read)} were found${p.sweep === 2 ? ' in two readings' : ''}.`);
+    await store.updateRow(run.id, row.key, { plan: { ...p, seen: [], ids: [], read, tenders: p.ids.length }, pending: 0, count: p.ids.length });
+    run.lookup.cursor = row.seq;
+    run.lookup.steps = (run.lookup.steps ?? 0) + 1;
+    const tally = (run.lookup.tally[PLAN] ??= {});
+    tally[p.result] = (tally[p.result] ?? 0) + 1;
+    note(run, 'info', read
+      ? `${named}: ${plural(read, 'row')} read, ${plural(p.ids.length, 'tender')} to trace${p.noId ? `; ${plural(p.noId, 'row')} with no Tender ID (entered by hand), not traced` : ''}.`
+      : `${named}: the portal has no records for it.`);
+  }
+
   async function lookupStep(run) {
     const { cfg } = run.lookup;
     run.lookup.pass ??= 0;
@@ -349,6 +382,12 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
       }
       const row = await store.nextPendingAfter(run.id, run.lookup.cursor);
       if (!row) {
+        // M15-T15: a traced search with no tenders has nothing more to do.
+        if (cfg.trace && stageId === PLAN && !run.lookup.total) {
+          note(run, 'info', 'No tenders to trace.');
+          run.phase = 'done';
+          return;
+        }
         run.lookup.pass += 1;
         run.lookup.cursor = -1;
         const next = cfg.stages.find((x) => x.id === cfg.order[run.lookup.pass]);
@@ -361,8 +400,9 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
       const memo = (run.lookup.memo ??= {});
       // APP mode's first pass: each APP ID's list, every page, then one row per package (M15 L2).
       if (stageId === PLAN) {
-        if (row.kind !== 'appId') {
-          run.lookup.cursor = row.seq;
+        if (row.kind !== 'appId' && row.kind !== 'search') {
+          // M15-T15: a traced search's rows come first, so a tender's row means every search is read: on to the stages.
+          run.lookup.cursor = cfg.trace ? Number.MAX_SAFE_INTEGER : row.seq;
           continue;
         }
         const step = nextPlanStep(row, cfg, memo);
@@ -373,15 +413,29 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
           return;
         }
         if (step.kind === 'list') {
-          const result = await timed(run, 'list', () => transport.list(run, step.page, run.size, step.fields, step.flowId));
+          const result = await timed(run, 'list', () => transport.list(run, step.page, step.size ?? run.size, step.fields, step.flowId));
           if (result.outcome !== 'OK' && result.outcome !== 'EMPTY') {
             if (await handleBad(run, result)) return;
             await pause(run, 'shape', `${PAUSE_TEXT.shape} ${result.reason ?? ''}`.trim());
             return;
           }
+          if (cfg.trace) {
+            // M15-T15: each new Tender ID becomes its own row now, before the page is counted; a repeat stays one row.
+            const fresh = traceRows(row, result, cfg);
+            if (fresh.length) {
+              const before = await store.countRows(run.id);
+              await store.addRows(run.id, fresh);
+              run.lookup.total += (await store.countRows(run.id)) - before;
+              run.stats.rows = run.lookup.total;
+            }
+          }
           applyPlan(row, step, result, cfg);
         } else {
           applyPlan(row, step, { empty: true }, cfg);
+        }
+        if (cfg.trace) {
+          await tracePlanned(run, row);
+          return;
         }
         // D90: reading a whole year for a project's name takes many pages, so the run screen says where it is.
         run.lookup.planNow = row.search?.projectText && !row.plan.done
@@ -666,23 +720,29 @@ export function createEngine({ store, transport, sleep, now = Date.now, pacing, 
         slow: null,
         stats: { rows: 0, detailTotal: 0, detailDone: 0, detailFailed: 0, refused: 0, multiLot: 0 },
         log: [],
-        lookup: plan.lookup ? { cfg: plan.lookup.cfg, total: plan.lookup.ids.length, done: 0, pass: 0, cursor: -1, steps: 0, tally: {}, seen: {}, repeats: plan.lookup.repeats ?? 0, bad: plan.lookup.bad ?? [], from: plan.lookup.from ?? null } : null,
+        lookup: plan.lookup ? { cfg: plan.lookup.cfg, total: plan.lookup.cfg.trace ? 0 : plan.lookup.ids.length, inputs: plan.lookup.ids.length, done: 0, pass: 0, cursor: -1, steps: 0, tally: {}, seen: {}, repeats: plan.lookup.repeats ?? 0, bad: plan.lookup.bad ?? [], from: plan.lookup.from ?? null } : null,
       };
       const login = plan.loggedIn === true ? ' Logged in.' : plan.loggedIn === false ? ' Logged out.' : '';
       note(run, 'info', plan.lookup
-        ? `Started: ${plan.lookup.from?.project ? `the project ${plan.lookup.from.text}` : plan.lookup.searches ? `the packages of an APP search (${plan.lookup.from?.text ?? ''})` : `${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural}`} to trace, stage by stage: ${plan.lookup.cfg.order.map((id) => plan.lookup.cfg.stages.find((x) => x.id === id)?.name ?? "the APP's packages").join(', ')}.${login}`
+        ? `Started: ${plan.lookup.from?.project ? `the project ${plan.lookup.from.text}` : plan.lookup.cfg.trace ? `the tenders of a ${plan.lookup.from?.flowName ?? ''} search (${plan.lookup.from?.text ?? ''})` : plan.lookup.searches ? `the packages of an APP search (${plan.lookup.from?.text ?? ''})` : `${count(plan.lookup.ids.length)} ${plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural}`} to trace, stage by stage: ${plan.lookup.cfg.order.map((id) => plan.lookup.cfg.stages.find((x) => x.id === id)?.name ?? (plan.lookup.cfg.trace ? "the search's list" : "the APP's packages")).join(', ')}.${login}`
         : plan.offices
         ? `Started: ${plural(plan.offices.length, 'report')} to read.${login}`
         : `Started: ${plural(plan.rows ?? 0, 'row')} on ${plural(plan.totalPages ?? 1, 'list page')}${plan.searches ? `, ${count(plan.searches.length)} offices searched one at a time` : ''}; ${run.clusters.length ? 'with detail pages' : 'list only'}.${login}`);
       if (plan.lookup) {
         const app = plan.lookup.cfg.mode === 'app';
+        const trace = !!plan.lookup.cfg.trace;
         // M15-T16: an APP page search stands in for the APP IDs, one input row per search (one per office when several).
+        // M15-T15: so does a traced search for the Tender IDs; its tenders get rows of their own as its list is read.
         const inputs = plan.lookup.searches ?? plan.lookup.ids.map((id) => ({ key: id }));
-        await store.addRows(run.id, inputs.map((x) => (app ? { key: x.key, kind: 'appId', pending: 1, plan: { packages: [] }, ...(x.fields ? { search: { fields: x.fields, label: x.label, ...(x.project ? { project: x.project } : {}), ...(x.projectText ? { projectText: x.projectText } : {}) } } : {}) } : { key: x.key, pending: 1, lk: {} })));
-        run.stats.rows = app ? 0 : plan.lookup.ids.length;
+        await store.addRows(run.id, inputs.map((x) => (app
+          ? { key: x.key, kind: 'appId', pending: 1, plan: { packages: [] }, ...(x.fields ? { search: { fields: x.fields, label: x.label, ...(x.project ? { project: x.project } : {}), ...(x.projectText ? { projectText: x.projectText } : {}) } } : {}) }
+          : trace
+          ? { key: x.key, kind: 'search', pending: 1, plan: {}, search: { fields: x.fields ?? {}, label: x.label ?? '' } }
+          : { key: x.key, pending: 1, lk: {} })));
+        run.stats.rows = app || trace ? 0 : plan.lookup.ids.length;
         const first = plan.lookup.cfg.stages.find((x) => x.id === plan.lookup.cfg.order[0]);
         const many = plan.lookup.from?.project ? (plan.lookup.ids.length === 1 ? 'financial year' : 'financial years') : plan.lookup.searches ? (plan.lookup.ids.length === 1 ? 'APP search' : 'APP searches') : plan.lookup.ids.length === 1 ? plan.lookup.cfg.inputName : plan.lookup.cfg.inputPlural;
-        note(run, 'info', first ? `${first.name} stage, for all ${count(plan.lookup.ids.length)} ${many}.` : `Reading the packages of ${count(plan.lookup.ids.length)} ${many}.`);
+        note(run, 'info', first ? `${first.name} stage, for all ${count(plan.lookup.ids.length)} ${many}.` : trace ? `Reading the list of your search${plan.lookup.ids.length > 1 ? `: ${count(plan.lookup.ids.length)} offices, one at a time` : ''}.` : `Reading the packages of ${count(plan.lookup.ids.length)} ${many}.`);
       }
       await store.saveRun(run);
       onChange(run);

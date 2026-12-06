@@ -1,7 +1,7 @@
 {
   "$comment": "Site Profile: everything the tool knows about the portal. Evidence: docs/recon/. Decisions (D#): docs/PROJECT_PLAN.md section 8. Selectors and cell splits are proven against saved pages in stage B2.",
   "site": { "host": "www.eprocure.gov.bd", "baseUrl": "https://www.eprocure.gov.bd", "language": "English", "utcOffsetMinutes": 360 },
-  "profileVersion": "1.15.0",
+  "profileVersion": "1.16.0",
   "capturedAt": "2026-11-06",
   "pageStates": {
     "loginForm": "#txtPassword",
@@ -77,6 +77,14 @@
     "order": ["tender", "app", "contract", "experience"],
     "maxPages": 30,
     "maxRecords": 10,
+    "traceFrom": {
+      "$comment": "M15-T15 (D93): Trace each tender. A search on one of these pages is read whole, and each row's Tender ID goes through the stages as if pasted. idKey: the row's Tender ID. prefill: the stage whose own search row is this row (Tender Info lists a tender once), so it isn't searched again. A row with no Tender ID (manually entered experience says Manual, insight 76) is counted, not traced. The list is read again at another size when the portal's sorting hides rows (insight 1, insight 3). No size cap (D93): the time is shown before Start; over 6 hours it runs in sprints, over 24 hours Start needs a tick.",
+      "flows": {
+        "tender_info": { "idKey": "tender_id", "prefill": "tender" },
+        "contract_info": { "idKey": "tender_id" },
+        "experience_info": { "idKey": "tender_id" }
+      }
+    },
     "appMode": {
       "$comment": "M15 L2, Lookup by APP ID (D57, insight 111, insight 112, D86). Each APP's search lists its packages; each package's page gives the facts its tender shares. No visible page links a package to its Tender ID, so each package's tender is searched on the eTender page with every exact fact as a filter, the candidates are ranked by title and date, and a candidate counts only when its notice names the same App ID and Package No. If none matches, the package has no tender yet (D88). Logged out, LTM and RFQ tenders are hidden, so those packages are left out (D86).",
       "input": { "name": "APP ID", "plural": "APP IDs", "pattern": "^[0-9]{3,9}$" },

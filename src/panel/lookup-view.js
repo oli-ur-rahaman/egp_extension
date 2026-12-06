@@ -2,7 +2,7 @@
 // M15 Lookup by ID (D57, D85; L2 APP IDs, D86): paste IDs, tick stages, open a stage to its groups and a group to its fields, see the time, start.
 // D85: Tender is always run; every stage's search row is always kept; ticking a stage takes all its fields, to untick from.
 
-import { estimateLookup, estimateLookupApp, lookupConfig, parseIds, projectKey, stageGroups } from '../shared/lookup.js';
+import { estimateLookup, estimateLookupApp, estimateTrace, lookupConfig, parseIds, projectKey, stageGroups } from '../shared/lookup.js';
 import { h, icon } from './icons.js';
 import { combo } from './combo.js';
 import { banner } from './view.js';
@@ -39,7 +39,10 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   const pacing = profile.pageStates.pacing;
   const pm = section.appMode && project ? section.projectMode ?? null : null;
   // M15-T16: from an APP page search, the packages are that search's; always APP mode. D89: Project runs in APP mode too.
-  const sheetMode = from ? 'app' : remembered?.mode === 'project' && pm ? 'project' : remembered?.mode === 'app' && section.appMode ? 'app' : 'tender';
+  // M15-T15: from a Tender, Contract or Experience Info search, its tenders are traced as Tender IDs would be.
+  const trace = from?.trace ?? null;
+  const traceRule = trace ? section.traceFrom?.flows?.[trace] ?? null : null;
+  const sheetMode = trace ? 'tender' : from ? 'app' : remembered?.mode === 'project' && pm ? 'project' : remembered?.mode === 'app' && section.appMode ? 'app' : 'tender';
   const projectMode = sheetMode === 'project';
   const app = sheetMode !== 'tender' ? section.appMode : null;
   const mode = app ? 'app' : 'tender';
@@ -298,11 +301,11 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   function refresh() {
     parsed = projectMode ? { ids: yearsFrom(), repeats: 0, bad: [] } : from ? { ids: from.searches.map((x) => x.key), repeats: 0, bad: [] } : parseIds(input.value, words.pattern);
     const count = parsed.ids.length;
-    countLine.textContent = projectMode ? (count ? `${n(count)} financial ${count === 1 ? 'year' : 'years'} searched: ${parsed.ids[0]}${count > 1 ? ` to ${parsed.ids.at(-1)}` : ''}.` : '') : from ? `${n(from.rows)} ${from.rows === 1 ? 'package' : 'packages'}, as the portal counts them now.` : count === 0 ? `No ${words.plural} yet.` : `${n(count)} ${count === 1 ? words.name : words.plural}${parsed.repeats ? `; ${n(parsed.repeats)} ${parsed.repeats === 1 ? 'repeat' : 'repeats'} left out` : ''}.`;
+    countLine.textContent = projectMode ? (count ? `${n(count)} financial ${count === 1 ? 'year' : 'years'} searched: ${parsed.ids[0]}${count > 1 ? ` to ${parsed.ids.at(-1)}` : ''}.` : '') : trace ? `${n(from.rows)} ${from.rows === 1 ? 'row' : 'rows'}, as the portal counts them now. Each Tender ID among them is traced once.` : from ? `${n(from.rows)} ${from.rows === 1 ? 'package' : 'packages'}, as the portal counts them now.` : count === 0 ? `No ${words.plural} yet.` : `${n(count)} ${count === 1 ? words.name : words.plural}${parsed.repeats ? `; ${n(parsed.repeats)} ${parsed.repeats === 1 ? 'repeat' : 'repeats'} left out` : ''}.`;
     badLine.hidden = !parsed.bad.length;
     badLine.textContent = parsed.bad.length ? `Not ${words.plural}, left out: ${parsed.bad.slice(0, 8).join(', ')}${parsed.bad.length > 8 ? ` and ${n(parsed.bad.length - 8)} more` : ''}.` : '';
     for (const show of shows) show();
-    const cfg = lookupConfig(profile, { ticked: [...ticked], chosen: [...chosen], mode }, {}, { loggedIn });
+    const cfg = lookupConfig(profile, { ticked: [...ticked], chosen: [...chosen], mode, trace }, {}, { loggedIn });
     const why = [];
     if (projectMode) {
       if (!pick.dept) why.push('Choose the organisation.');
@@ -312,7 +315,18 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
 
     reasons.replaceChildren(...why.map((r) => h('li', {}, r)));
     reasons.hidden = !why.length;
-    if (from && cfg.stages.length) {
+    if (trace && cfg.stages.length) {
+      // D93: no size cap. The time is shown; over 6 hours the run goes in sprints, over 24 hours Start needs a tick.
+      const pages = Math.max(1, from.pages ?? 1);
+      const time = estimateTrace({ pacing, cfg, rows: Math.max(1, from.rows), pages });
+      box.replaceChildren(...[
+        h('b', {}, time.text),
+        h('span', { class: 'parts' }, `First the search's list (${n(pages)} ${pages === 1 ? 'page' : 'pages'}), then for each tender: ${cfg.order.slice(1).map((id) => cfg.stages.find((s) => s.id === id).name).join(', ')}, stage by stage. Less where a stage is skipped by Status, or where a tender shows on several rows.`),
+        time.sprints > 1 && h('p', { class: 'hint', id: 'lookup-sprints' }, `In about ${time.sprints} sprints of up to ${pacing.sprintHours} hours. The run pauses after each one; Resume starts the next. One file at the end. Progress is saved if you stop.`),
+      ].filter(Boolean));
+      mustAgree = time.level === 'unrealistic';
+      agreeWords.textContent = `I understand this will take ${time.text.replace(/^About /, 'about ')}. Tick to start.`;
+    } else if (from && cfg.stages.length) {
       const time = estimateLookupApp({ pacing, cfg, packages: Math.max(1, from.rows) });
       box.replaceChildren(
         h('b', {}, time.text),
@@ -417,6 +431,7 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
     const later = [stage.skipWhen && `Not checked for tenders whose Status is ${stage.skipWhen.label}`, stage.needsFound && `nor where ${section.stages.find((s) => s.id === stage.needsFound)?.name ?? stage.needsFound} found none`].filter(Boolean);
     const body = h('div', { class: 'stage-body', hidden: true, id: `stage-${stage.id}` },
       !app && stage.from && h('p', { class: 'hint' }, `Found through the notice, so the Tender stage's notice is read too.`),
+      traceRule?.prefill === stage.id && h('p', { class: 'hint' }, `Each tender's row comes from your search itself, so it isn't searched for again.`),
       app && stage.id === app.tenderStage && h('p', { class: 'hint' }, `Each package's tender is searched for by its office, nature, method, type, budget and planned date, then confirmed on the notice: its App ID and Package No. must match.`),
       later.length > 0 && h('p', { class: 'hint' }, `${later.join(', ')}: none can exist yet.`),
       ...groupBlocks);
@@ -457,11 +472,13 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
 
   const sheet = h('div', { class: 'sheet', style: 'display:contents', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Lookup by ID' },
     h('header', { class: 'sheet-head' },
-      h('h2', {}, from ? 'Trace to tenders' : projectMode ? 'Lookup by Project' : 'Lookup by ID'),
+      h('h2', {}, trace ? 'Trace each tender' : from ? 'Trace to tenders' : projectMode ? 'Lookup by Project' : 'Lookup by ID'),
       h('button', { id: 'lookup-close', type: 'button', class: 'icon-btn', 'aria-label': 'Close', onclick: onClose }, icon('close'))),
     h('div', { class: 'plan-body' },
       !from && modeSwitch,
-      h('p', { class: 'plan-sub' }, from
+      h('p', { class: 'plan-sub' }, trace
+        ? `Every tender in your ${from.flowName} search is followed through its notice, APP, contract and experience record. One row per tender in the file.`
+        : from
         ? `Every package of your APP page search is traced to its tender, contract and experience record. One row per package in the file.`
         : projectMode
         ? `Project > APP > Tender: choose an organisation, the first financial year and a project. Every year from that one to the latest e-GP offers is searched for the project's APPs, and each package is traced to its tender, contract and experience record. One row per package in the file.`
@@ -471,13 +488,17 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
       h('div', { class: 'meta' }, h('span', { id: 'lookup-login', class: loggedIn ? 'chip on' : 'chip' }, loggedIn ? 'Logged in' : 'Logged out')),
       // D86: logged out, LTM and RFQ tenders are hidden, so APP mode leaves those packages out rather than search for them.
       !loggedIn && app && banner('warn', `LTM and RFQ tenders aren't listed when logged out, so packages with those methods are left out. The file says so for each, for example "Left out: LTM, needs login". Log in to e-GP in this tab to include them.`, 'LTM and RFQ packages will be left out'),
-      !loggedIn && !app && banner('warn', `LTM tenders aren't listed and their notices don't open when logged out, so their Tender and APP stages come back empty. Their contracts and experience records are still found. Log in to e-GP in this tab for the full picture.`, 'Some tenders will be missing'),
-      h('h3', { class: 'plan-h' }, from ? 'Your APP search' : projectMode ? 'Organisation, year and project' : words.plural),
+      // A Tender Info search logged out doesn't list LTM tenders at all, so there's nothing of theirs to trace (D23).
+      !loggedIn && traceRule?.prefill && banner('warn', `LTM tenders aren't listed on ${from.flowName} when logged out, so they aren't in this search. Log in to e-GP in this tab to include them.`, 'Some tenders will be missing'),
+      !loggedIn && !app && !traceRule?.prefill && banner('warn', `LTM tenders aren't listed and their notices don't open when logged out, so their Tender and APP stages come back empty. Their contracts and experience records are still found. Log in to e-GP in this tab for the full picture.`, 'Some tenders will be missing'),
+      h('h3', { class: 'plan-h' }, trace ? `Your ${from.flowName} search` : from ? 'Your APP search' : projectMode ? 'Organisation, year and project' : words.plural),
       from ? h('p', { id: 'lookup-from', class: 'plan-sub' }, from.text) : projectMode ? projectFields : input,
       countLine, badLine,
       h('h3', { class: 'plan-h' }, 'Stages'),
       h('p', { class: 'hint' }, app
         ? 'Run stage by stage: every APP\'s list first, then APP, Tender, Contract and Experience for every package. A ticked stage takes all its fields; open it to untick what you don\'t need. Its search row is always kept.'
+        : trace
+        ? 'Run stage by stage: first the search\'s list, then Tender for every tender in it, then APP, Contract and Experience. A ticked stage takes all its fields; open it to untick what you don\'t need. Its search row is always kept.'
         : 'Run stage by stage: Tender for every ID first, then APP, Contract and Experience. A ticked stage takes all its fields; open it to untick what you don\'t need. Its search row is always kept.'),
       ...stageBlocks),
     h('footer', { class: 'plan-end' }, reasons, box, agreeLine,

@@ -539,6 +539,76 @@ test('APP search > Tender (M15-T16, D87; renamed by D89): an APP page search, ea
   } finally { await t.close(); }
 });
 
+test('Trace each tender (M15-T15, D93): a Tender Info search, each tender through its stages; its Tender stage is the search row itself', async () => {
+  const t = await setup({ rows: 6 });
+  try {
+    // The search lists the lookup world's tenders; the LTM one is hidden logged out (D23).
+    t.portal.useTraceSearch(true);
+    await flow2Plan(t);
+    await expect(t.panel.locator('#plan-count')).toHaveText('5 rows');
+    await expect(t.panel.locator('#plan-trace')).toHaveText('Trace each tender');
+    await t.panel.locator('#plan-trace').click();
+    await expect(t.panel.locator('#sheet h2')).toHaveText('Trace each tender');
+    await expect(t.panel.locator('#lookup-count')).toHaveText('5 rows, as the portal counts them now. Each Tender ID among them is traced once.');
+    await expect(t.panel.locator('#lookup-mode')).toHaveCount(0);
+    await expect(t.panel.locator('#lookup-ids')).toHaveCount(0);
+    await expect(t.panel.locator('#sheet')).toContainText("LTM tenders aren't listed on Tender Info when logged out");
+    await t.panel.locator('input[data-stage="contract"]').check();
+    await expect(t.panel.locator('#lookup-estimate')).toContainText("First the search's list (1 page)");
+    await t.panel.locator('#lookup-start').click();
+    await expect(state(t)).toHaveText('Finished', { timeout: 60000 });
+    await expect(t.panel.locator('#flow-name')).toHaveText('Tender Info search > Tender');
+    await expect(t.panel.locator('#run-numbers')).toContainText('5 of 5');
+    const file = await downloaded(t);
+    const rows = Object.fromEntries(file.data.map((r) => [String(r['Tender ID']), r]));
+    expect(file.data.map((r) => String(r['Tender ID']))).toEqual(['7100001', '7100002', '7100003', '7100004', '7100005']);
+    expect(file.data.every((r) => r['Tender: result'] === 'Found')).toBe(true);
+    expect(rows['7100001']['Contract: result']).toBe('Not checked: Live');
+    expect(rows['7100004']['Contract: how many']).toBe(2);
+    // No tender was searched by its ID: its row came with the search (D93).
+    const byId = t.portal.state.requests.filter((r) => r.path === profile.flows.tender_info.list.request.url && r.fields.tenderId);
+    expect(byId).toEqual([]);
+    const about = XLSX.utils.sheet_to_json(file.book.Sheets['About this grab'], { header: 1 }).map((r) => r.join(' | ')).join(' || ');
+    expect(about).toContain('Tender Info search > Tender: every tender of a search, traced');
+    expect(about).toContain('Rows read | 5');
+    expect(about).toContain('Tenders traced | 5 of 5');
+  } finally { await t.close(); }
+});
+
+test("Trace each tender (M15-T15, D24, D93): a Contract Info search, a tender on two rows traced once, with all of its contracts", async () => {
+  const t = await setup({ rows: 6 });
+  try {
+    t.portal.useTraceSearch(true);
+    await t.open('contract_info');
+    await chooseDepartment(t);
+    const dated = profile.flows.contract_info.rules.window.filter;
+    await t.panel.locator(`#f-${dated}-from`).fill('01/01/2024');
+    await t.panel.locator(`#f-${dated}-from`).blur();
+    await t.panel.locator(`#f-${dated}-to`).fill('31/12/2024');
+    await t.panel.locator(`#f-${dated}-to`).blur();
+    await expect(t.panel.locator('#start')).toBeEnabled();
+    await t.panel.locator('#start').click();
+    // Five contracts: 7100004 has two lots.
+    await expect(t.panel.locator('#plan-count')).toHaveText('5 rows');
+    await t.panel.locator('#plan-trace').click();
+    await expect(t.panel.locator('#sheet')).toContainText('Your Contract Info search');
+    await t.panel.locator('input[data-stage="contract"]').check();
+    await t.panel.locator('#lookup-start').click();
+    await expect(state(t)).toHaveText('Finished', { timeout: 60000 });
+    await expect(t.panel.locator('#flow-name')).toHaveText('Contract Info search > Tender');
+    await expect(t.panel.locator('#run-numbers')).toContainText('4 of 4');
+    const file = await downloaded(t);
+    const rows = Object.fromEntries(file.data.map((r) => [String(r['Tender ID']), r]));
+    expect(file.data.map((r) => String(r['Tender ID']))).toEqual(['7100002', '7100003', '7100004', '7100008']);
+    expect(rows['7100004']['Contract: how many']).toBe(2);
+    // An LTM tender logged out: not listed on Tender Info, its contract still found (insight 56).
+    expect([rows['7100008']['Tender: result'], rows['7100008']['Contract: result']]).toEqual(['Not listed when logged out', 'Found']);
+    // Each tender searched by its ID, as if pasted: no row of a contract search is a tender's own.
+    const byId = t.portal.state.requests.filter((r) => r.path === profile.flows.tender_info.list.request.url && r.fields.tenderId);
+    expect(byId.map((r) => r.fields.tenderId)).toEqual(['7100002', '7100003', '7100004', '7100008']);
+  } finally { await t.close(); }
+});
+
 for (const [flowId, key, clusterId] of [['app_info', 'Package ID', 'package'], ['contract_info', 'Contract ID', 'contract'], ['experience_info', 'Record ID', 'company']]) {
   test(`${flowId}: collects list and detail, one row each`, async () => {
     const t = await setup({ rows: 12 });

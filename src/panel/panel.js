@@ -274,7 +274,7 @@ const on = {
 // --- Lookup by ID (M15)
 
 const LOOKUP_KEY = 'lookup:choice';
-const lookupName = (/** @type {any} */ profile, /** @type {any} */ run) => (run?.lookup?.from?.project ? 'Project > APP > Tender' : run?.lookup?.from ? 'APP search > Tender' : `Lookup by ${run?.lookup?.cfg.mode === 'app' ? profile.lookup.appMode.input.name : profile.lookup.input.name}`);
+const lookupName = (/** @type {any} */ profile, /** @type {any} */ run) => (run?.lookup?.from?.project ? 'Project > APP > Tender' : run?.lookup?.from?.trace ? `${run.lookup.from.flowName ?? profile.flows[run.lookup.from.trace]?.name ?? ''} search > Tender` : run?.lookup?.from ? 'APP search > Tender' : `Lookup by ${run?.lookup?.cfg.mode === 'app' ? profile.lookup.appMode.input.name : profile.lookup.input.name}`);
 
 /**
  * D89: what Lookup by Project reads from the portal: the financial years, a year's projects (kept per year while the
@@ -506,13 +506,16 @@ async function startPlan(values, result) {
     const limit = result.exemptionUsed ? result.maxRows : null;
     const lookup = (await loadProfile()).lookup;
     const appFlow = lookup?.appMode ? lookup.stages.find((/** @type {any} */ s) => s.id === lookup.appMode.appStage)?.flow ?? null : null;
+    // M15-T15: Tender, Contract and Experience Info searches can be traced, each tender through every stage.
+    const traceFlow = lookup?.traceFrom?.flows?.[current.flowId] ? current.flowId : null;
     sheetEl.replaceChildren(buildPlanSheet({
       flow: current.flow,
       plan,
       remembered,
       limit,
       onClose: closeSheet,
-      onTrace: current.flowId === appFlow ? () => openLookup(traceFrom(plan)) : null,
+      onTrace: current.flowId === appFlow ? () => openLookup(traceFrom(plan)) : traceFlow ? () => openLookup({ ...traceFrom(plan, 'all rows'), trace: traceFlow, flowName: current.flow.name }) : null,
+      traceKind: traceFlow ? 'tender' : 'package',
       onStart: async (/** @type {string[]} */ clusters, /** @type {string[]} */ chosen, /** @type {any} */ choice) => {
         await chrome.storage.local.set({ [key]: chosen });
         try {
@@ -531,14 +534,17 @@ async function startPlan(values, result) {
   }
 }
 
-/** M15-T16: the APP page search as Lookup's input: one search, or one per office when several were picked (D66). */
-function traceFrom(/** @type {any} */ plan) {
+/**
+ * M15-T16: the APP page search as Lookup's input: one search, or one per office when several were picked (D66).
+ * M15-T15: the same for a Tender, Contract or Experience Info search, whose tenders are traced.
+ */
+function traceFrom(/** @type {any} */ plan, all = 'all packages') {
   // Only the filters set: a dash or All says nothing about the search.
-  const text = plan.shown.filter((/** @type {any} */ s) => s.value && s.value !== '-' && !/^All\b/.test(s.value)).map((/** @type {any} */ s) => `${s.label}: ${s.value}`).join('; ') || 'all packages';
+  const text = plan.shown.filter((/** @type {any} */ s) => s.value && s.value !== '-' && !/^All\b/.test(s.value)).map((/** @type {any} */ s) => `${s.label}: ${s.value}`).join('; ') || all;
   const searches = plan.searches
     ? plan.searches.map((/** @type {any} */ s, /** @type {number} */ i) => ({ key: `search-${i + 1}`, fields: { ...plan.fields, ...s.fields }, label: s.labels.office }))
     : [{ key: 'search', fields: plan.fields, label: text }];
-  return { searches, text, rows: plan.rows ?? 0 };
+  return { searches, text, rows: plan.rows ?? 0, pages: plan.totalPages ?? 1 };
 }
 
 function closeSheet() {

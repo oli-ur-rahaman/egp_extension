@@ -85,14 +85,17 @@ export function stageGroups(profile, stage) {
  * A stage another one reads from is run even if not ticked (APP needs the notice), but only ticked stages go in the file.
  * M15 L2: with mode 'app', the input is APP IDs. The APP and Tender stages always run: the APP lists the packages, the
  * Tender stage finds each package's tender (insight 112). `extra` brings what the engine can't read itself.
+ * M15-T15: with `trace`, a page's search stands in for the IDs: it is read whole first (the 'plan' pass), and each row's
+ * Tender ID goes through the stages as if pasted.
  * @param {any} profile
- * @param {{ ticked: string[], chosen: string[], mode?: 'tender' | 'app' }} choice
+ * @param {{ ticked: string[], chosen: string[], mode?: 'tender' | 'app', trace?: string | null }} choice
  * @param {Record<string, Record<string, string>>} base each flow's blank search, as its page would send it
  * @param {{ offices?: Record<string, string>, today?: number, loggedIn?: boolean }} [extra] PWD's office IDs by name; today; the login state
  */
-export function lookupConfig(profile, { ticked: tickedIn, chosen: chosenIn, mode = 'tender' }, base, extra = {}) {
+export function lookupConfig(profile, { ticked: tickedIn, chosen: chosenIn, mode = 'tender', trace = null }, base, extra = {}) {
   const section = profile.lookup;
   const appMode = mode === 'app' ? section.appMode : null;
+  const traceRule = !appMode && trace ? section.traceFrom?.flows?.[trace] ?? null : null;
   const byId = Object.fromEntries(section.stages.map((s) => [s.id, s]));
   const always = (id) => byId[id].always || (appMode && (id === appMode.appStage || id === appMode.tenderStage));
   // D85: a stage marked 'always' is run and kept whatever was ticked, and a ticked stage keeps its whole search row.
@@ -138,10 +141,21 @@ export function lookupConfig(profile, { ticked: tickedIn, chosen: chosenIn, mode
     inputName: input.name,
     inputPlural: input.plural,
     // APP mode: first the 'plan' pass, which lists each APP's packages; then the APP stage before the Tender stage.
-    order: appMode ? [PLAN, appMode.appStage, ...order.filter((id) => id !== appMode.appStage)] : order,
+    // M15-T15: a traced search is read whole in the 'plan' pass, then its tenders go through the stages.
+    order: appMode ? [PLAN, appMode.appStage, ...order.filter((id) => id !== appMode.appStage)] : traceRule ? [PLAN, ...order] : order,
     stages,
-    base: Object.fromEntries([...stages.map((s) => [s.flowId, base[s.flowId] ?? {}])]),
+    base: Object.fromEntries([...stages.map((s) => [s.flowId, base[s.flowId] ?? {}]), ...(traceRule ? [[trace, base[trace] ?? {}]] : [])]),
     appMode: appMode ? appModeConfig(profile, appMode, extra) : null,
+    trace: traceRule
+      ? {
+        flowId: trace,
+        idKey: traceRule.idKey,
+        // The stage whose own search row is the traced row, so it isn't searched again (Tender Info lists a tender once).
+        prefill: traceRule.prefill && needed.has(traceRule.prefill) ? traceRule.prefill : null,
+        size: profile.flows[trace].list.request.defaultSize,
+        repeatSize: profile.flows[trace].list.repeatSweepSize ?? null,
+      }
+      : null,
     maxPages: section.maxPages,
     maxRecords: section.maxRecords,
     ticked,
@@ -388,6 +402,9 @@ export const projectKey = (v) => norm(v).replace(/[^a-z0-9]+/g, ' ').trim();
 export function nextPlanStep(row, cfg, memo = {}) {
   const p = row.plan ?? {};
   if (p.done) return null;
+  const t = cfg.trace;
+  // M15-T15: the next page of a traced search, at the size of the reading under way (insight 3).
+  if (t) return { stage: PLAN, kind: 'list', flowId: t.flowId, page: (p.page ?? 0) + 1, size: p.size ?? t.size, fields: { ...cfg.base[t.flowId], ...row.search?.fields } };
   const m = cfg.appMode;
   // M15-T16: from an APP page search, its own fields; else the APP ID.
   const fields = row.search ? { ...cfg.base[m.appFlow], ...row.search.fields } : { ...cfg.base[m.appFlow], [m.appField]: row.key };
@@ -404,6 +421,7 @@ export function nextPlanStep(row, cfg, memo = {}) {
 
 /** One page of an APP's list: its packages, every page of them (insight 98). A 'none' step settles it as none. */
 export function applyPlan(row, step, answer, cfg) {
+  if (cfg.trace) return applyTracePlan(row, step, answer, cfg);
   const m = cfg.appMode;
   const p = (row.plan ??= { packages: [] });
   p.packages ??= [];
@@ -438,6 +456,97 @@ export function packageRows(row, cfg) {
     pending: 1,
     lk: { [m.appStage]: { page: 1, totalPages: 1, listDone: true, records: [{ key: pk.key, list: pk.list, open: pk.open }] } },
   }));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// M15-T15: Trace each tender (D93). A search on Tender Info, Contract Info or Experience Info is read whole, and each
+// Tender ID its rows show goes through the stages as if pasted. One row per Tender ID, in the order the list shows them.
+
+/**
+ * The rows of one page of a traced search whose Tender ID this search hasn't met yet, ready to trace. Where a stage's own
+ * search row is the traced row (Tender Info), that stage starts with it, so it isn't asked for again.
+ */
+export function traceRows(row, answer, cfg) {
+  const t = cfg.trace;
+  const known = new Set(row.plan?.ids ?? []);
+  const out = [];
+  for (const r of answer.empty ? [] : answer.rows ?? []) {
+    const id = digits(r.values?.[t.idKey]);
+    if (!id || known.has(id)) continue;
+    known.add(id);
+    out.push({ key: id, pending: 1, lk: t.prefill ? { [t.prefill]: { page: 1, totalPages: 1, listDone: true, records: [{ key: r.key, list: r.values, open: r.open }] } } : {} });
+  }
+  return out;
+}
+
+/**
+ * One page of a traced search. Counts the rows read and the Tender IDs met; the tenders themselves become rows of their
+ * own (`traceRows`), so a search of thousands isn't carried on one row. A row with no Tender ID (experience entered by
+ * hand says Manual, insight 76) is counted, not traced. When the portal's sorting hid rows (fewer read than it counts,
+ * insight 1), the list is read once more at another size, which moves the page edges and finds them (insight 3).
+ */
+function applyTracePlan(row, step, answer, cfg) {
+  const t = cfg.trace;
+  const p = (row.plan ??= {});
+  p.seen ??= [];
+  p.ids ??= [];
+  p.noId ??= 0;
+  p.sweep ??= 1;
+  p.page = step.page;
+  p.size = step.size;
+  if (answer.empty) {
+    if (step.page === 1 && p.sweep === 1) {
+      p.totalPages = 0;
+      p.expected = 0;
+      p.done = true;
+      p.result = 'none';
+      return row;
+    }
+    // Rows moved during the run, so this page no longer exists: the page before was the last (insight 5).
+    p.totalPages = step.page - 1;
+    p.moved = true;
+    return endTraceSweep(row, step.size, t);
+  }
+  for (const r of answer.rows ?? []) {
+    if (p.seen.includes(r.key)) continue;
+    p.seen.push(r.key);
+    const id = digits(r.values?.[t.idKey]);
+    if (!id) p.noId += 1;
+    else if (!p.ids.includes(id)) p.ids.push(id);
+  }
+  // Read from each answer: new uploads can add a page during a long run (insight 5).
+  p.totalPages = answer.totalPages ?? 1;
+  if (step.page >= p.totalPages) return endTraceSweep(row, answer.rows?.length ?? 0, t);
+  return row;
+}
+
+/** The end of one reading of a traced search: read it again at the other size if rows were hidden, or it is done. */
+function endTraceSweep(row, lastRows, t) {
+  const p = row.plan;
+  if (p.sweep === 1) {
+    p.expected = Math.max(0, (p.totalPages - 1) * p.size + lastRows);
+    if (p.seen.length < p.expected && t.repeatSize && t.repeatSize !== p.size) {
+      p.hidden = p.expected - p.seen.length;
+      p.sweep = 2;
+      p.page = 0;
+      p.size = t.repeatSize;
+      return row;
+    }
+  }
+  p.done = true;
+  p.result = p.ids.length ? 'found' : 'none';
+  return row;
+}
+
+/**
+ * D27, D93: how long tracing a search takes. Its list pages, then every stage for each row, as a row may be its own
+ * tender; Contract Info and Experience Info may show a tender on several rows, so this is the most it takes.
+ */
+export function estimateTrace({ pacing, cfg, rows, pages }) {
+  const searched = cfg.stages.filter((s) => s.id !== cfg.trace?.prefill).length;
+  const details = cfg.stages.filter((s) => s.detail).length;
+  const time = estimate({ pacing, listRequests: pages + rows * searched, detailRequests: rows * details });
+  return { ...time, requests: pages + rows * (searched + details) };
 }
 
 const packageRecord = (row, m) => row.lk?.[m.appStage]?.records?.[0] ?? null;

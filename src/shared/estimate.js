@@ -54,6 +54,14 @@ export function timeLeft(run) {
     const steps = run.lookup.steps ?? 0;
     return steps ? roundTime(((run.activeMs / steps) * Math.max(0, all - steps)) / 1000) : null;
   }
+  if (run.lookup?.cfg.trace) {
+    // M15-T15: the tenders are known once the search is read; until then, no time can be given.
+    if (!run.lookup.pass) return null;
+    const inputs = run.lookup.inputs ?? 1;
+    const all = inputs + run.lookup.total * (run.lookup.cfg.order.length - 1);
+    const steps = run.lookup.steps ?? 0;
+    return steps > inputs ? roundTime(((run.activeMs / steps) * Math.max(0, all - steps)) / 1000) : null;
+  }
   if (run.lookup) {
     const all = run.lookup.total * run.lookup.cfg.order.length;
     const steps = run.lookup.steps ?? 0;
@@ -79,6 +87,14 @@ export function progressOf(run) {
     if (!pass) return Math.min(0.05, (0.05 * steps) / total);
     const rest = packages * (run.lookup.cfg.order.length - 1);
     return rest ? Math.min(1, 0.05 + (0.95 * (steps - total)) / rest) : 1;
+  }
+  if (run.lookup?.cfg.trace) {
+    // M15-T15: reading the search is the first 5%; the tenders' stages the rest.
+    const { total, steps = 0, pass = 0 } = run.lookup;
+    const inputs = run.lookup.inputs ?? 1;
+    if (!pass) return Math.min(0.05, (0.05 * steps) / inputs);
+    const rest = total * (run.lookup.cfg.order.length - 1);
+    return rest ? Math.min(1, 0.05 + (0.95 * (steps - inputs)) / rest) : 1;
   }
   if (run.lookup) return run.lookup.total ? Math.min(1, (run.lookup.steps ?? 0) / (run.lookup.total * run.lookup.cfg.order.length)) : 0;
   const details = run.clusters.length ? run.expected ?? run.stats.rows : 0;
