@@ -54,6 +54,7 @@
 | **E19** | Flow 3 detail | The field "Procuring Entity" holds a person's name, while the list column of the same name holds the office | R4 | No | Compare both | Leaves it out (D17) | Could collect it | 🔴 2026-11-05 |
 | **E20** | Flows 4, 5 calendar | Dates may move past Fridays and Saturdays: asked 01/01/2021, sent 03/01/2021. Could be how they were picked | R5, R6 | Unknown | Pick a Friday in the calendar | Sends its own dates | None needed | ❓ 2026-11-05 |
 | **E21** | Flow 1 | An empty result is a table of zeros, not "no records" | R2 | Possibly | Search one with nothing | Treats all zeros as empty | None needed | 🔴 2026-11-04 |
+| **E25** | Flow 4 list | **The ID, Ref No., Title and date cell goes wrong when the tender's reference holds commas.** The Title is cut at its own first comma and followed by a piece of the reference; the Advertisement Date is missing; the Ref No. can be cut too. Example: Tender ID 1347354 shows "1347354, No: 363" and "…under CHOUDDAGRAM Upazila Dt: 24-09-26", with no date; its notice gives "No: 363, Dt: 24-09-26, (IFT No. 25/2026-27)" and a title that goes on ", District: Cumilla" | e-GP's own answer, logged out, 2026-12-07. One contractor's search: all 44 of 72 rows with a comma in the reference had no date, all 28 without had one, and every contract page had it | No | Search Contract Info by Tender ID 1347354 and read the row | Copies the row as the page shows it (D41). The right values: the contract page's Date of Advertisement and Package Name; in a trace, the Tender stage's | The list's Title and Advertisement Date would be right in every row | 🔴 2026-12-07 |
 
 ## Audit log
 
@@ -62,3 +63,4 @@
 | 2026-11-06 | Claude | register created, from R2–R8 | — | E1–E21 | Baseline |
 | 2026-11-06 | Claude | saved pages, while building the Site Profile | — | E22 | Flow 4 Category |
 | 2026-11-12 | Claude | the logged-in top menu, from the owner's screenshot | — | E24 | Reproduced without the extension |
+| 2026-12-07 | Claude | the owner's Trace each tender and Contract Info grabs, and e-GP's own answer | — | E25 | Found while checking Trace each tender (M15-MC4) |
