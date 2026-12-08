@@ -2,7 +2,7 @@
 // M15 Lookup by ID (D57, D85; L2 APP IDs, D86): paste IDs, tick stages, open a stage to its groups and a group to its fields, see the time, start.
 // D85: Tender is always run; every stage's search row is always kept; ticking a stage takes all its fields, to untick from.
 
-import { estimateLookup, estimateLookupApp, estimateTrace, lookupConfig, parseIds, projectKey, stageGroups } from '../shared/lookup.js';
+import { choiceId, estimateLookup, estimateLookupApp, estimateTrace, lookupConfig, parseIds, projectKey, stageGroups } from '../shared/lookup.js';
 import { h, icon } from './icons.js';
 import { combo } from './combo.js';
 import { banner } from './view.js';
@@ -77,6 +77,11 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
   const known = new Set(section.stages.flatMap((s) => stageGroups(profile, s).flatMap((g) => g.fields.map((f) => f.id))));
   const ticked = new Set([...(remembered?.ticked ?? []).filter((id) => section.stages.some((s) => s.id === id)), ...section.stages.filter(isAlways).map((s) => s.id)]);
   const chosen = new Set((remembered?.chosen ?? []).filter((id) => known.has(id)));
+  // D94: tracing from some pages starts with fields ticked (Contract Info: Tenderer ID, insight 121); they can be unticked.
+  for (const [stageId, keys] of Object.entries(traceRule?.ticks ?? {})) {
+    for (const key of keys) chosen.add(choiceId(stageId, 'detail', key));
+    ticked.add(stageId);
+  }
   /** The fields a user can tick or untick: a search row is always kept (D85). */
   const optional = (stage) => stageGroups(profile, stage).filter((g) => g.kind !== 'list').flatMap((g) => g.fields);
   let parsed = { ids: [], repeats: 0, bad: [] };
@@ -428,10 +433,12 @@ function buildSheet({ profile, loggedIn, remembered, onStart, onClose, onMode, f
       }
       refresh();
     });
+    const preset = (traceRule?.ticks?.[stage.id] ?? []).map((key) => all.find((f) => f.key === key)?.header).filter(Boolean);
     const later = [stage.skipWhen && `Not checked for tenders whose Status is ${stage.skipWhen.label}`, stage.needsFound && `nor where ${section.stages.find((s) => s.id === stage.needsFound)?.name ?? stage.needsFound} found none`].filter(Boolean);
     const body = h('div', { class: 'stage-body', hidden: true, id: `stage-${stage.id}` },
       !app && stage.from && h('p', { class: 'hint' }, `Found through the notice, so the Tender stage's notice is read too.`),
       traceRule?.prefill === stage.id && h('p', { class: 'hint' }, `Each tender's row comes from your search itself, so it isn't searched for again.`),
+      preset.length > 0 && h('p', { class: 'hint', 'data-ticks': stage.id }, `${preset.join(', ')} ${preset.length === 1 ? 'comes' : 'come'} ticked.${traceRule.ticksWhy ? ` ${traceRule.ticksWhy}` : ''}`),
       app && stage.id === app.tenderStage && h('p', { class: 'hint' }, `Each package's tender is searched for by its office, nature, method, type, budget and planned date, then confirmed on the notice: its App ID and Package No. must match.`),
       later.length > 0 && h('p', { class: 'hint' }, `${later.join(', ')}: none can exist yet.`),
       ...groupBlocks);

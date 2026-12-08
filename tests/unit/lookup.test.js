@@ -459,6 +459,7 @@ describe('Trace each tender, from a search (M15-T15, D93)', () => {
     const bad = structuredClone(profile);
     bad.lookup.traceFrom.flows.contract_info.idKey = 'no_such_key';
     bad.lookup.traceFrom.flows.experience_info.prefill = 'tender';
+    bad.lookup.traceFrom.flows.tender_info.ticks = { contract: ['no_such_field'], nowhere: ['tenderer_id'] };
     const problems = (() => {
       try {
         buildProfile({ shipped: bad, schema });
@@ -469,5 +470,7 @@ describe('Trace each tender, from a search (M15-T15, D93)', () => {
     })().join('\n');
     expect(problems).toContain('lookup.traceFrom: idKey "no_such_key" isn\'t a list key of "contract_info"');
     expect(problems).toContain('lookup.traceFrom: stage "tender" doesn\'t search "experience_info" by "tender_id"');
+    expect(problems).toContain('lookup.traceFrom: "no_such_field" isn\'t a detail field of stage "contract"');
+    expect(problems).toContain('lookup.traceFrom: "tender_info" ticks fields of "nowhere", which isn\'t a stage');
   });
 });

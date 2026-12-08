@@ -1,7 +1,7 @@
 {
   "$comment": "Site Profile: everything the tool knows about the portal. Evidence: docs/recon/. Decisions (D#): docs/PROJECT_PLAN.md section 8. Selectors and cell splits are proven against saved pages in stage B2.",
   "site": { "host": "www.eprocure.gov.bd", "baseUrl": "https://www.eprocure.gov.bd", "language": "English", "utcOffsetMinutes": 360 },
-  "profileVersion": "1.16.0",
+  "profileVersion": "1.17.0",
   "capturedAt": "2026-11-06",
   "pageStates": {
     "loginForm": "#txtPassword",
@@ -78,10 +78,10 @@
     "maxPages": 30,
     "maxRecords": 10,
     "traceFrom": {
-      "$comment": "M15-T15 (D93): Trace each tender. A search on one of these pages is read whole, and each row's Tender ID goes through the stages as if pasted. idKey: the row's Tender ID. prefill: the stage whose own search row is this row (Tender Info lists a tender once), so it isn't searched again. A row with no Tender ID (manually entered experience says Manual, insight 76) is counted, not traced. The list is read again at another size when the portal's sorting hides rows (insight 1, insight 3). No size cap (D93): the time is shown before Start; over 6 hours it runs in sprints, over 24 hours Start needs a tick.",
+      "$comment": "M15-T15 (D93): Trace each tender. A search on one of these pages is read whole, and each row's Tender ID goes through the stages as if pasted. idKey: the row's Tender ID. prefill: the stage whose own search row is this row (Tender Info lists a tender once), so it isn't searched again. A row with no Tender ID (manually entered experience says Manual, insight 76) is counted, not traced. The list is read again at another size when the portal's sorting hides rows (insight 1, insight 3). No size cap (D93): the time is shown before Start; over 6 hours it runs in sprints, over 24 hours Start needs a tick. ticks (D94): detail fields that come ticked on the sheet when tracing from this page, by stage; ticksWhy says why, under that stage. From Contract Info, Tenderer ID: one firm's name can belong to two firms (insight 121).",
       "flows": {
         "tender_info": { "idKey": "tender_id", "prefill": "tender" },
-        "contract_info": { "idKey": "tender_id" },
+        "contract_info": { "idKey": "tender_id", "ticks": { "contract": ["tenderer_id"] }, "ticksWhy": "One firm's name can belong to more than one firm; this ID tells them apart." },
         "experience_info": { "idKey": "tender_id" }
       }
     },

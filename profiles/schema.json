@@ -60,7 +60,7 @@
                 "type": "object",
                 "required": ["idKey"],
                 "additionalProperties": false,
-                "properties": { "idKey": { "type": "string" }, "prefill": { "type": "string" } }
+                "properties": { "idKey": { "type": "string" }, "prefill": { "type": "string" }, "ticks": { "type": "object", "additionalProperties": { "$ref": "#/$defs/strings" } }, "ticksWhy": { "type": "string" } }
               }
             }
           }

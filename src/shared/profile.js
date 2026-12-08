@@ -299,6 +299,16 @@ function checkLookup(profile) {
     const filled = trace.prefill ? profile.lookup.stages.find((/** @type {any} */ s) => s.id === trace.prefill) : null;
     if (trace.prefill && !filled) problems.push(`lookup.traceFrom: prefill "${trace.prefill}" isn't a stage`);
     else if (filled && (filled.flow !== flowId || filled.rowKey !== trace.idKey)) problems.push(`lookup.traceFrom: stage "${trace.prefill}" doesn't search "${flowId}" by "${trace.idKey}", so its row can't be the search's own`);
+    // D94: the fields that come ticked must be detail fields of a stage.
+    for (const [stageId, keys] of Object.entries(trace.ticks ?? {})) {
+      const stage = profile.lookup.stages.find((/** @type {any} */ s) => s.id === stageId);
+      if (!stage) {
+        problems.push(`lookup.traceFrom: "${flowId}" ticks fields of "${stageId}", which isn't a stage`);
+        continue;
+      }
+      const fields = profile.flows[stage.flow]?.detail?.fields ?? [];
+      for (const key of keys) if (!fields.some((/** @type {any} */ f) => f.id === key && !f.sameAs)) problems.push(`lookup.traceFrom: "${key}" isn't a detail field of stage "${stageId}"`);
+    }
   }
   return problems;
 }

@@ -552,6 +552,8 @@ test('Trace each tender (M15-T15, D93): a Tender Info search, each tender throug
     await expect(t.panel.locator('#lookup-count')).toHaveText('5 rows, as the portal counts them now. Each Tender ID among them is traced once.');
     await expect(t.panel.locator('#lookup-mode')).toHaveCount(0);
     await expect(t.panel.locator('#lookup-ids')).toHaveCount(0);
+    // D94's Tenderer ID tick is for Contract Info only.
+    await expect(t.panel.locator('input[data-field="contract.detail.tenderer_id"]')).not.toBeChecked();
     await expect(t.panel.locator('#sheet')).toContainText("LTM tenders aren't listed on Tender Info when logged out");
     await t.panel.locator('input[data-stage="contract"]').check();
     await expect(t.panel.locator('#lookup-estimate')).toContainText("First the search's list (1 page)");
@@ -592,7 +594,11 @@ test("Trace each tender (M15-T15, D24, D93): a Contract Info search, a tender on
     await expect(t.panel.locator('#plan-count')).toHaveText('5 rows');
     await t.panel.locator('#plan-trace').click();
     await expect(t.panel.locator('#sheet')).toContainText('Your Contract Info search');
-    await t.panel.locator('input[data-stage="contract"]').check();
+    // D94: Contract comes ticked with Tenderer ID, which tells two firms of one name apart (insight 121).
+    await expect(t.panel.locator('input[data-stage="contract"]')).toBeChecked();
+    await expect(t.panel.locator('input[data-field="contract.detail.tenderer_id"]')).toBeChecked();
+    await expect(t.panel.locator('[data-ticks="contract"]')).toHaveText("Tenderer ID comes ticked. One firm's name can belong to more than one firm; this ID tells them apart.");
+    await expect(t.panel.locator('[data-stage-count="contract"]')).toContainText('and 1 of');
     await t.panel.locator('#lookup-start').click();
     await expect(state(t)).toHaveText('Finished', { timeout: 60000 });
     await expect(t.panel.locator('#flow-name')).toHaveText('Contract Info search > Tender');
@@ -601,6 +607,9 @@ test("Trace each tender (M15-T15, D24, D93): a Contract Info search, a tender on
     const rows = Object.fromEntries(file.data.map((r) => [String(r['Tender ID']), r]));
     expect(file.data.map((r) => String(r['Tender ID']))).toEqual(['7100002', '7100003', '7100004', '7100008']);
     expect(rows['7100004']['Contract: how many']).toBe(2);
+    // Every contract's page was read for its Tenderer ID: one per contract, so two lines on the tender with two lots.
+    expect(file.data.every((r) => String(r['Contract: Tenderer ID'] ?? '') !== '')).toBe(true);
+    expect(String(rows['7100004']['Contract: Tenderer ID']).split('\n')).toHaveLength(2);
     // An LTM tender logged out: not listed on Tender Info, its contract still found (insight 56).
     expect([rows['7100008']['Tender: result'], rows['7100008']['Contract: result']]).toEqual(['Not listed when logged out', 'Found']);
     // Each tender searched by its ID, as if pasted: no row of a contract search is a tender's own.
