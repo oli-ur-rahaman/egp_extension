@@ -55,6 +55,7 @@
 | **E20** | Flows 4, 5 calendar | Dates may move past Fridays and Saturdays: asked 01/01/2021, sent 03/01/2021. Could be how they were picked | R5, R6 | Unknown | Pick a Friday in the calendar | Sends its own dates | None needed | ❓ 2026-11-05 |
 | **E21** | Flow 1 | An empty result is a table of zeros, not "no records" | R2 | Possibly | Search one with nothing | Treats all zeros as empty | None needed | 🔴 2026-11-04 |
 | **E25** | Flow 4 list | **The ID, Ref No., Title and date cell goes wrong when the tender's reference holds commas.** The Title is cut at its own first comma and followed by a piece of the reference; the Advertisement Date is missing; the Ref No. can be cut too. Example: Tender ID 1347354 shows "1347354, No: 363" and "…under CHOUDDAGRAM Upazila Dt: 24-09-26", with no date; its notice gives "No: 363, Dt: 24-09-26, (IFT No. 25/2026-27)" and a title that goes on ", District: Cumilla" | e-GP's own answer, logged out, 2026-12-07. One contractor's search: all 44 of 72 rows with a comma in the reference had no date, all 28 without had one, and every contract page had it | No | Search Contract Info by Tender ID 1347354 and read the row | Copies the row as the page shows it (D41). The right values: the contract page's Date of Advertisement and Package Name; in a trace, the Tender stage's | The list's Title and Advertisement Date would be right in every row | 🔴 2026-12-07 |
+| **E26** | Flow 2 search | **Any Budget Type makes the eTender search answer with a blank page** (0 bytes: no rows and no "no records"). Development and Revenue both; a 2024 day that lists 11 tenders without it lists nothing with it. Worked on 2026-12-06 (insight 114) | Self-run log 35, 2026-12-10, logged out | No | Search the eTender page with Budget Type Development and nothing else changed | Pauses the run: an answer that isn't a list or an empty list is treated as a changed page | Budget Type narrows the package search again | 🔴 2026-12-10 |
 
 ## Audit log
 
@@ -64,3 +65,4 @@
 | 2026-11-06 | Claude | saved pages, while building the Site Profile | — | E22 | Flow 4 Category |
 | 2026-11-12 | Claude | the logged-in top menu, from the owner's screenshot | — | E24 | Reproduced without the extension |
 | 2026-12-07 | Claude | the owner's Trace each tender and Contract Info grabs, and e-GP's own answer | — | E25 | Found while checking Trace each tender (M15-MC4) |
+| 2026-12-10 | Claude | the owner's paused project run, its first tender search | — | E26 | Budget Type now blanks the eTender search |
