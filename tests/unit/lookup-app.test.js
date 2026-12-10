@@ -176,8 +176,9 @@ describe('the profile\'s APP mode', () => {
 describe('the eTender search for a package (insight 112)', () => {
   const cfg = config(true);
   const row = (method, detail = { procurement_type: 'NCT', budget_type: 'Development', expected_advertisement: '01-Oct-2026' }) => ({ appId: '901', kind: 'package', lk: { app: { records: [{ list: { organization: 'Public Works Department (PWD)', procuring_entity: 'office a', procurement_nature: 'Works', procurement_method: method }, detail }] } } });
-  it('every exact fact is a filter: organisation, office, nature, method, type, budget, and a week before the planned day to today (D92)', () => {
-    expect(tenderSearch(row('OSTETM'), cfg, 0)).toEqual({ blank: 'tender', departmentId: '21', office: '933', procNature: '2', procMethod: '15', procType: 'NCT', budgetType: 'Development', pubDtFrm: '24/09/2026', pubDtTo: '05/12/2026' });
+  it('every exact fact is a filter: organisation, office, nature, method, type, and a week before the planned day to today (D92); not budget while E26 lasts', () => {
+    // E26 (2026-12-10): any Budget Type makes the eTender search answer a blank page, so it is switched off (D95).
+    expect(tenderSearch(row('OSTETM'), cfg, 0)).toEqual({ blank: 'tender', departmentId: '21', office: '933', procNature: '2', procMethod: '15', procType: 'NCT', pubDtFrm: '24/09/2026', pubDtTo: '05/12/2026' });
     expect(m.attempts).toEqual([expect.objectContaining({ days: [-7, null] })]);
   });
   it('D87\'s four windows are kept and still work when switched back in (D88)', () => {

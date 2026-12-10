@@ -1,7 +1,7 @@
 {
   "$comment": "Site Profile: everything the tool knows about the portal. Evidence: docs/recon/. Decisions (D#): docs/PROJECT_PLAN.md section 8. Selectors and cell splits are proven against saved pages in stage B2.",
   "site": { "host": "www.eprocure.gov.bd", "baseUrl": "https://www.eprocure.gov.bd", "language": "English", "utcOffsetMinutes": 360 },
-  "profileVersion": "1.17.0",
+  "profileVersion": "1.17.1",
   "capturedAt": "2026-11-06",
   "pageStates": {
     "loginForm": "#txtPassword",
@@ -100,7 +100,7 @@
         { "requestField": "procNature", "list": "procurement_nature", "values": { "Goods": "1", "Works": "2", "Service": "3", "Services": "3", "Physical Services": "4" } },
         { "requestField": "procMethod", "list": "procurement_method", "values": { "RFQ": "1", "OTM": "2", "LTM": "3", "TSTM": "5", "QCBS": "6", "LCS": "7", "SFB": "8", "DC": "9", "SBCQ": "10", "SSS": "11", "IC": "12", "CSO": "13", "DPM": "14", "OSTETM": "15", "RFQU": "16", "RFQL": "17" } },
         { "requestField": "procType", "detail": "procurement_type", "values": { "NCT": "NCT", "ICT": "ICT" } },
-        { "requestField": "budgetType", "detail": "budget_type", "values": { "Development": "Development", "Revenue": "Revenue", "Own Fund": "Own Fund" } },
+        { "requestField": "budgetType", "detail": "budget_type", "values": { "Development": "Development", "Revenue": "Revenue", "Own Fund": "Own Fund" }, "off": "E26 (2026-12-10): any Budget Type makes the eTender search answer a blank page. Left out until the portal is fixed; the notice still confirms App ID and Package No." },
         { "requestField": "isFrame", "detail": "framework_offices", "filled": "1", "empty": "2", "off": "E1: eTender returns nothing for Framework Yes or No. Wired for when the portal is fixed (D87).", "note": "A package page with a PE Offices for Framework Contract table is a framework package" }
       ],
       "dates": { "from": "pubDtFrm", "to": "pubDtTo", "around": "expected_advertisement", "year": "financial_year" },
